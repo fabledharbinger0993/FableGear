@@ -15,7 +15,7 @@ dictionary and writes a new tag from that. So this module does not ask it to. It
 audio from the re-encoded file and every other byte from the original:
 
   MP3    the original's ID3v2 block, byte for byte, then the new MPEG frames, then the
-         original's ID3v1 trailer if it had one.
+         original's trailing tags if it had any (APEv2, Lyrics3, ID3v1).
   WAV    the original's chunks in their original order, with only the format and sample
   AIFF   chunks swapped for the new ones. The ID3 chunk, bext, cue points, sampler loops,
          LIST and anything else pass through untouched.
@@ -42,6 +42,9 @@ _FLAC_PADDING = 1
 _FLAC_SEEKTABLE = 3
 
 _ID3V1_SIZE = 128
+_LYRICS3V1_MAX = 5100 + 20      # the v1 format caps lyrics at 5,100 bytes
+_APE_FOOTER_SIZE = 32
+_APE_HAS_HEADER = 1 << 31
 
 
 def carry_metadata(original: bytes, rewritten: bytes) -> bytes:
@@ -64,19 +67,45 @@ def carry_metadata(original: bytes, rewritten: bytes) -> bytes:
     raise UnsupportedFormat(f"no metadata carry-over for {kind} files")
 
 
-def _id3v1(data: bytes) -> bytes:
-    tail = data[-_ID3V1_SIZE:]
-    return tail if len(data) > _ID3V1_SIZE and tail[:3] == b"TAG" else b""
+def _mp3_trailer_start(data: bytes, floor: int = 0) -> int:
+    """
+    Where an MP3's trailing tags begin (len(data) when it has none).
+
+    Tags are stacked at the end of the file in a fixed order, so they are peeled off from
+    the back: ID3v1 (128 bytes, "TAG"), then Lyrics3 (v2 ends "LYRICS200" after a six-digit
+    size, v1 ends "LYRICSEND"), then APEv2 (a 32-byte "APETAGEX" footer that gives the
+    tag's size, plus a 32-byte header when the footer says there is one). Nothing at or
+    before `floor` (the end of the ID3v2 tag) is ever treated as a trailer.
+    """
+    end = len(data)
+    if end - floor > _ID3V1_SIZE and data[end - _ID3V1_SIZE:end - _ID3V1_SIZE + 3] == b"TAG":
+        end -= _ID3V1_SIZE
+
+    if end - floor >= 15 and data[end - 9:end] == b"LYRICS200":
+        digits = data[end - 15:end - 9]
+        if digits.isdigit() and 0 < int(digits) + 15 <= end - floor:
+            end -= int(digits) + 15
+    elif end - floor >= 20 and data[end - 9:end] == b"LYRICSEND":
+        begin = data.rfind(b"LYRICSBEGIN", max(floor, end - _LYRICS3V1_MAX), end)
+        if begin >= 0:
+            end = begin
+
+    if end - floor >= _APE_FOOTER_SIZE and data[end - _APE_FOOTER_SIZE:end - _APE_FOOTER_SIZE + 8] == b"APETAGEX":
+        footer = data[end - _APE_FOOTER_SIZE:end]
+        size = int.from_bytes(footer[12:16], "little")       # items + footer
+        flags = int.from_bytes(footer[20:24], "little")
+        if flags & _APE_HAS_HEADER:
+            size += _APE_FOOTER_SIZE
+        if _APE_FOOTER_SIZE <= size <= end - floor:
+            end -= size
+    return end
 
 
 def _carry_mp3(original: bytes, rewritten: bytes) -> bytes:
     tag = containers.extract_id3(original, containers.MP3) or b""
     new_tag = containers.extract_id3(rewritten, containers.MP3) or b""
-    audio = rewritten[len(new_tag):]
-    trailer = _id3v1(audio)
-    if trailer:
-        audio = audio[:-_ID3V1_SIZE]
-    return tag + audio + _id3v1(original)
+    audio = rewritten[len(new_tag):_mp3_trailer_start(rewritten, len(new_tag))]
+    return tag + audio + original[_mp3_trailer_start(original, len(tag)):]
 
 
 def _carry_chunked(original: bytes, rewritten: bytes, kind: str) -> bytes:
@@ -95,6 +124,10 @@ def _carry_chunked(original: bytes, rewritten: bytes, kind: str) -> bytes:
     out: list[tuple[bytes, bytes]] = []
     placed: set[bytes] = set()
     for chunk_id, payload in containers._parse_chunks(original, endian):
+        if kind == containers.WAV and chunk_id == b"LIST" and payload[:4] == b"wavl":
+            # A 'wavl' list holds the samples themselves (data and silence chunks). Carrying it
+            # would leave the old, unlevelled audio in the file beside the new.
+            raise UnsupportedFormat("WAV keeps its samples in a LIST/wavl chunk; not rewriting")
         if chunk_id not in audio_ids:
             out.append((chunk_id, payload))
         elif chunk_id in new_audio and chunk_id not in placed:

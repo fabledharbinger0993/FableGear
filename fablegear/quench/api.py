@@ -150,6 +150,12 @@ def _verify_output(tmp_path: Path) -> None:
         raise RewriteFailed(f"ffmpeg output for {tmp_path.name} has no audio (duration {seconds})")
 
 
+def _stamp(path: Path) -> tuple[int, int, int]:
+    """Identity of the file's current contents: inode, size, modification time."""
+    st = path.stat()
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
 def _carry_metadata_onto(original: Path, rewritten: Path) -> None:
     """
     Replace whatever tags ffmpeg wrote into *rewritten* with *original*'s own, byte for byte.
@@ -199,6 +205,7 @@ def apply_gain(path: Path, gain_db: float) -> None:
     original_moved = False
 
     try:
+        source = _stamp(path)
         cmd = [
             _FFMPEG, "-y", "-i", str(path),
             "-af", f"volume={gain_db:.4f}dB",
@@ -219,6 +226,10 @@ def apply_gain(path: Path, gain_db: float) -> None:
         _verify_output(tmp_path)
         _carry_metadata_onto(path, tmp_path)
         _verify_output(tmp_path)
+        if _stamp(path) != source:
+            # Something else rewrote the file while ffmpeg was reading it (a tag write, a
+            # sync). The levelled copy is audio from one version and tags from another.
+            raise RewriteFailed(f"{path.name} changed while it was being levelled; left as it is")
 
         shutil.move(str(path), str(bak))
         original_moved = True
@@ -278,7 +289,9 @@ def level(
     floor = FORCED_MIN_GAIN_DB if force else MIN_GAIN_DB
     if abs(result.plan.applied_db) < floor:
         # Nothing safe to apply at all, or a change too small to be worth a rewrite.
-        reason = "no_headroom" if abs(result.plan.applied_db) < FORCED_MIN_GAIN_DB else "gain_too_small"
+        # "no_headroom" only when the true-peak cap is what took the boost away.
+        no_headroom = result.plan.capped and abs(result.plan.applied_db) < FORCED_MIN_GAIN_DB
+        reason = "no_headroom" if no_headroom else "gain_too_small"
         result.skipped, result.skip_reason = True, reason
         return result
 

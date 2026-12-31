@@ -3348,6 +3348,32 @@ ffmpeg 9.x in this change; the Linux run was ffmpeg 6.1.1.
   m4p, an encrypted AIFF) without checking.
 - **Forge `process_file`** leaves no checkpoint or backup of its own; that lives in the batch runner.
 
+### 34.4 Review follow-up (2026-12-31)
+
+Demonstrated by tests in `test_quench_keeps_tags.py` and `test_quench_api.py`:
+
+- An MP3's tags stacked at the end of the file (APEv2, Lyrics3 v1 and v2, ID3v1, in any combination)
+  are carried too. 34.2 kept only ID3v1, so levelling removed the others.
+- A WAV that keeps its samples in a `LIST`/`wavl` chunk is refused: carrying that list would leave
+  the old audio in the file beside the new.
+- `apply_gain` compares the source's inode, size and modification time before ffmpeg starts and
+  just before the swap. If something else rewrote the file meanwhile, the levelled copy is dropped
+  and the file is left as it now is.
+- `level()`'s `skip_reason` is one of `in_tolerance`, `no_headroom`, `gain_too_small`,
+  `unsupported_format` (this supersedes the three-value list in §29). `no_headroom` is now only
+  reported when the true-peak cap is what removed the boost.
+
+Still open, and not new in this change:
+
+- **Loudness tags go stale.** ReplayGain fields (ID3 `TXXX`, APE, Vorbis comments), `MP3GAIN_*` items
+  and a `bext` loudness value describe the audio before levelling and are carried unchanged. main had
+  the same behaviour through ffmpeg's tag copy. Anvil has no ReplayGain fields yet; the fix is to
+  drop or recompute them after a rewrite.
+- RF64 WAV and a FLAC with an ID3v2 tag in front are refused (the file is left unchanged and the
+  result carries an error), where main re-encoded them and lost tags.
+- The carry-over holds both files in memory. A file too large for that fails cleanly
+  (`RewriteFailed`, original untouched); a streaming version is not written.
+
 ## How to add to this doc
 
 Append a new dated section (`## N. <short title>`) rather than editing existing sections'

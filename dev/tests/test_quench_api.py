@@ -174,6 +174,23 @@ def test_force_still_applies_a_small_gain(tmp_path):
     lufs = quench.measure(f).integrated_lufs
     r = quench.level(f, target=lufs + 0.7, tolerance=0.5, force=True)
     assert r.levelled and not r.skipped
+    assert quench.measure(f).integrated_lufs == pytest.approx(lufs + 0.7, abs=0.2)
+
+
+def test_a_tiny_uncapped_gain_is_not_reported_as_a_headroom_problem(tmp_path, monkeypatch):
+    f = tmp_path / "x.wav"
+    f.write_bytes(b"")
+    monkeypatch.setattr(quench.api, "measure", lambda p: quench.Loudness(-14.02, -6.0))
+    r = quench.level(f, target=-14.0, tolerance=0.5, force=True)
+    assert r.skipped and r.skip_reason == "gain_too_small"
+
+
+def test_a_boost_the_peak_cap_removes_is_a_headroom_problem(tmp_path, monkeypatch):
+    f = tmp_path / "x.wav"
+    f.write_bytes(b"")
+    monkeypatch.setattr(quench.api, "measure", lambda p: quench.Loudness(-14.0, -1.0))
+    r = quench.level(f, target=-8.0, tolerance=0.5)
+    assert r.skipped and r.skip_reason == "no_headroom"
 
 
 def test_minimum_gain_is_one_db():

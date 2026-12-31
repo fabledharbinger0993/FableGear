@@ -200,3 +200,87 @@ def test_carry_refuses_a_mismatched_pair(tmp_path):
     mp3 = _make_mp3(tmp_path).read_bytes()
     with pytest.raises(UnsupportedFormat):
         carry_metadata(wav, mp3)
+
+
+# ── Tags stacked at the end of an MP3 ────────────────────────────────────────
+
+def _ape_tag(items: dict[str, str], *, header: bool) -> bytes:
+    body = b"".join(
+        struct.pack("<II", len(value.encode()), 0) + key.encode() + b"\x00" + value.encode()
+        for key, value in items.items()
+    )
+    def block(flags: int) -> bytes:
+        return b"APETAGEX" + struct.pack("<IIII", 2000, len(body) + 32, len(items), flags) + bytes(8)
+    has_header = 1 << 31
+    if not header:
+        return body + block(0)
+    return block(has_header | (1 << 29)) + body + block(has_header)
+
+
+def _lyrics3v2() -> bytes:
+    fields = b"LYR00012la la la la\n"
+    body = b"LYRICSBEGIN" + fields
+    return body + f"{len(body):06d}".encode() + b"LYRICS200"
+
+
+@pytest.mark.parametrize("trailer", [
+    pytest.param(lambda: _ape_tag({"Mood": "dark", "Source": "vinyl rip"}, header=True), id="ape"),
+    pytest.param(lambda: _ape_tag({"Mood": "dark"}, header=False), id="ape-no-header"),
+    pytest.param(_lyrics3v2, id="lyrics3v2"),
+    pytest.param(lambda: b"LYRICSBEGINla la la" + b"LYRICSEND", id="lyrics3v1"),
+    pytest.param(lambda: _ape_tag({"Mood": "dark"}, header=True) + _lyrics3v2(), id="ape+lyrics3"),
+])
+@pytest.mark.parametrize("id3v1", [True, False])
+def test_levelling_an_mp3_keeps_the_tags_stacked_at_its_end(tmp_path, trailer, id3v1):
+    path = _make_mp3(tmp_path)
+    data = path.read_bytes()
+    assert data[-128:-125] == b"TAG"
+    body, v1 = data[:-128], data[-128:]
+    extra = trailer()
+    path.write_bytes(body + extra + (v1 if id3v1 else b""))
+    tail = extra + (v1 if id3v1 else b"")
+    head = containers.extract_id3(data, containers.MP3)
+
+    quench.apply_gain(path, GAIN_DB)
+
+    after = path.read_bytes()
+    assert after.endswith(tail) and after.startswith(head)
+    assert after.count(extra) == 1
+
+
+def test_audio_that_merely_ends_like_a_tag_is_not_cut(tmp_path):
+    """A bogus APE footer whose size runs past the start of the file is audio, not a tag."""
+    fake = b"APETAGEX" + struct.pack("<IIII", 2000, 10**9, 1, 0) + bytes(8)
+    from anvil.carry import _mp3_trailer_start
+    assert _mp3_trailer_start(b"\xff\xfb" * 400 + fake) == 800 + len(fake)
+    assert _mp3_trailer_start(b"\xff\xfb" * 400) == 800
+
+
+def test_a_wav_that_keeps_its_samples_in_a_list_is_refused(tmp_path):
+    path = _make_wav(tmp_path)
+    data = path.read_bytes()
+    chunks = [*containers._parse_chunks(data, "little"), (b"LIST", b"wavl" + b"data" + struct.pack("<I", 4) + bytes(4))]
+    path.write_bytes(containers._build_chunks(b"RIFF", data[8:12], chunks, "little"))
+    original = path.read_bytes()
+
+    with pytest.raises(quench.RewriteFailed):
+        quench.apply_gain(path, GAIN_DB)
+    assert path.read_bytes() == original
+
+
+def test_a_file_changed_while_it_is_levelled_is_left_as_it_now_is(tmp_path, monkeypatch):
+    path = _make_mp3(tmp_path)
+    real_carry = quench_api._carry_metadata_onto
+
+    def retag_meanwhile(original, rewritten):
+        real_carry(original, rewritten)
+        tags = mid3.ID3(original)
+        tags.add(mid3.TIT2(encoding=3, text="Renamed while levelling"))
+        tags.save(original)
+
+    monkeypatch.setattr(quench_api, "_carry_metadata_onto", retag_meanwhile)
+    with pytest.raises(quench.RewriteFailed, match="changed while"):
+        quench.apply_gain(path, GAIN_DB)
+
+    assert str(mid3.ID3(path)["TIT2"]) == "Renamed while levelling"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["t.mp3"]
