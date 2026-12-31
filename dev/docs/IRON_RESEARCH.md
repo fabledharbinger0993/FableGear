@@ -39,6 +39,8 @@ mutagen/essentia/librosa.
 
 ## 1. Current status (callouts dated up to 2026-12-31; body text from 2026-08-27)
 
+> **2026-12-31 (Anvil concurrent writes):** two writers on one file no longer drop each other's tags:
+> a per-file hold, a changed-source check before the rename, and a retry. See §33.
 > **2026-12-31 (Quench keeps tags; real-library run):** Quench lost tags on 5 of 5 real files it
 > rewrote (the whole ID3 chunk on WAV, Serato cue and grid frames on MP3/AIFF). It now has ffmpeg write
 > audio only and carries the original's metadata over byte for byte (`anvil/carry.py`). The same run
@@ -3282,6 +3284,51 @@ header page.
   the new file in place. `read_fields`/`write_fields` load the whole file (542 MB peak for a 106 MB WAV).
 - Full write-up with the ranked list: the project's "Anvil, Iron and Quench review" document.
 
+## 33. Anvil: two writers on one file no longer lose each other's tags (2026-12-31)
+
+**Problem (demonstrated).** Every Anvil write reads the whole file, merges, and replaces it
+(`anvil/safety.py`). Two writers that both read before either replaced each built from the same old
+bytes, and the later replace dropped the earlier writer's fields without an error. With the
+protections below switched off, `dev/tests/test_anvil_concurrent_writes.py` fails on every run:
+seven threads, or seven processes, each writing one field to one MP3, leave fewer than seven fields.
+
+**Fix: three layers, in `anvil/safety.py` and `anvil/api.py`.**
+1. `exclusive(path)`: a lock per path inside the process, plus an advisory `flock` on the file for
+   other processes (the app and a CLI run). After getting the flock it checks the inode still
+   matches the path, because the previous holder replaced the file, and takes it again if not.
+2. `atomic_write(expected=file_stamp)`: the stamp (inode, size, mtime ns) is taken before the
+   read; if the file no longer matches just before the rename, `SourceChanged` is raised and
+   nothing is replaced. This is the backstop for writers that ignore the lock (Rekordbox, the
+   mutagen fallback, a filesystem that refuses flock).
+3. `write_fields` / `clear_fields` start over from the new contents on `SourceChanged`, up to
+   three times, then let it escape.
+
+**Alternatives weighed.** Lock only: no help against a writer that is not Anvil, and flock is
+unreliable on exFAT and network volumes. Stamp check only: closes the lost update but leaves a
+narrow window between the check and the rename, and makes ordinary contention retry-heavy (with
+the lock off and the check on, the tests still fail some runs). Both together cover each other.
+
+**Not covered (inferred, not tested).** A non-Anvil writer landing in the instant between the stamp
+check and the rename; a filesystem whose mtime is coarse and whose inode numbers are synthesized
+(exFAT), where a same-size rewrite inside one mtime tick would pass the stamp. A nested
+`write_fields` on the same path from inside a checkpoint callback would deadlock; nothing does that.
+
+### 33.1 Review follow-up (2026-12-31)
+
+- **The process lock moved off the audio file.** It was a `flock` on the file being written. That
+  file is replaced by every write, so the lock died with the old inode before verification and
+  the checkpoint ran, and a volume that refuses `flock` (exFAT, a network share) left other
+  processes unguarded. It is now a `flock` on one of 256 small files under `~/.fablegear/locks/`
+  (temp folder as fallback), chosen by a hash of the real path, held for the whole
+  read-merge-write-verify-checkpoint. Two paths that share a lock file only wait for each other.
+  Supersedes layer 1 above and removes the inode re-check.
+- **`force=` given as a generator** was spent by the first field it was checked against (older
+  than this change) and by the first attempt of a retry. `write_fields` now freezes it once.
+- **Still open, by choice.** No timeout on the lock wait. A nested write to the same path from a
+  checkpoint callback deadlocks (nothing does it). The stamp check still cannot see a same-size
+  rewrite inside one mtime tick on exFAT, nor a non-Anvil writer in the instant before the rename.
+  No lock on a platform without `fcntl` (Windows; the app is macOS only today). A CLI run under a
+  different HOME than the app would use a different lock folder; the stamp check still applies.
 ## 34. Quench: a levelled file keeps its tags; first run of all four tools on real library files (2026-12-31)
 
 Sections 32 and 33 are in two other open pull requests of the same day (Anvil Ogg paging, Anvil
