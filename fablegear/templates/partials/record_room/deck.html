@@ -1,94 +1,110 @@
-<!-- ══ Record Room — Dual DJ Decks ══════════════════════════════════════════
-     A/B decks with independent audio, tempo, pitch. Center strip has SYNC.
-     Driven by static/record_room/deck.js. -->
-<section id="deck-panel" class="deck-panel" aria-label="DJ deck preview">
+<!-- ══ Record Room — Live Decks ═════════════════════════════════════════════
+     Two CDJ-style decks and a two-channel mixer.
+       top    : stacked scrolling waveforms (A over B) with beat grids and a phase meter
+       bottom : Deck A | mixer | Deck B
+     Driven by static/record_room/deck.js (+ deck_analysis.js, deck_mixer.js). -->
 
-  <!-- ═══ DECK A ═══════════════════════════════════════════════════════════ -->
-  <div class="deck-half" id="deck-half-a" data-deck="a">
-
-    <div class="deck-half-top">
+{% macro deck_platter(id) %}
       <div class="deck-platter-col">
         <div class="deck-platter-ring">
-          <div class="deck-vinyl" id="deck-a-vinyl">
+          <div class="deck-vinyl" id="deck-{{ id }}-vinyl">
             <div class="deck-vinyl-label"></div>
           </div>
         </div>
         <div class="deck-deck-label">
-          <span class="deck-deck-tag deck-tag-a">A</span>
-          <span class="deck-rpm-label" id="deck-a-rpm">33.0</span>
+          <span class="deck-deck-tag deck-tag-{{ id }}">{{ id|upper }}</span>
+          <span class="deck-rpm-label" id="deck-{{ id }}-rpm">33.0</span>
         </div>
       </div>
+{% endmacro %}
+
+{% macro deck_half(id, other) %}
+  <div class="deck-half" id="deck-half-{{ id }}" data-deck="{{ id }}">
+
+    <div class="deck-half-top">
+      {% if id == 'a' %}{{ deck_platter(id) }}{% endif %}
 
       <div class="deck-info-col">
         <div class="deck-track-info">
           <div class="deck-art-wrap">
             <img class="deck-art-fallback" src="/static/icon-logo-fablegear.png" alt="">
-            <img class="deck-art-img" id="deck-a-art" alt="" style="display:none" onerror="this.style.display='none'" onload="this.style.display=''">
+            <img class="deck-art-img" id="deck-{{ id }}-art" alt="" style="display:none" onerror="this.style.display='none'" onload="this.style.display=''">
           </div>
           <div class="deck-track-text">
-            <div class="deck-track-title" id="deck-a-title">Deck A</div>
-            <div class="deck-track-artist" id="deck-a-artist">Load a track from the library</div>
+            <div class="deck-track-title" id="deck-{{ id }}-title">Deck {{ id|upper }}</div>
+            <div class="deck-track-artist" id="deck-{{ id }}-artist">Load a track from the library</div>
           </div>
         </div>
 
-        <div class="deck-wave-wrap" id="deck-a-wave-wrap">
-          <canvas class="deck-wave-canvas" id="deck-a-wave-canvas"></canvas>
-          <div class="deck-wave-pos" id="deck-a-wave-pos"></div>
+        <div class="deck-wave-wrap" id="deck-{{ id }}-wave-wrap" title="Whole track — click to jump">
+          <canvas class="deck-wave-canvas" id="deck-{{ id }}-wave-canvas"></canvas>
+          <div class="deck-wave-pos" id="deck-{{ id }}-wave-pos"></div>
           <div class="deck-wave-times">
-            <span id="deck-a-time-elapsed">0:00</span>
-            <span id="deck-a-time-remaining">-0:00</span>
+            <span id="deck-{{ id }}-time-elapsed">0:00</span>
+            <span id="deck-{{ id }}-time-remaining">-0:00</span>
           </div>
         </div>
 
         <div class="deck-transport">
-          <button type="button" class="deck-btn deck-btn-play" id="deck-a-play-btn" title="Play / Pause">
-            <span class="deck-btn-ico" id="deck-a-play-ico">&#9654;</span> PLAY
+          <button type="button" class="deck-btn deck-btn-cue" id="deck-{{ id }}-cue-btn"
+                  title="CUE — playing: back to the cue point and stop. Stopped: set the cue point here. At the cue point: hold to preview.">
+            <span class="deck-btn-ico">&#9679;</span> CUE
           </button>
-          <button type="button" class="deck-btn deck-btn-cue" id="deck-a-cue-btn" title="Return to start">
-            <span class="deck-btn-ico">&#9632;</span> CUE
+          <button type="button" class="deck-btn deck-btn-play" id="deck-{{ id }}-play-btn" title="Play / Pause">
+            <span class="deck-btn-ico" id="deck-{{ id }}-play-ico">&#9654;</span> PLAY
           </button>
+          <span class="deck-transport-gap"></span>
+          <button type="button" class="deck-btn deck-btn-bend" id="deck-{{ id }}-bend-down"
+                  title="Pitch bend: hold to slow this deck slightly and drop its beats back">&#9664;</button>
+          <button type="button" class="deck-btn deck-btn-bend" id="deck-{{ id }}-bend-up"
+                  title="Pitch bend: hold to speed this deck slightly and push its beats forward">&#9654;</button>
+          <button type="button" class="deck-btn deck-btn-sync" id="deck-{{ id }}-sync-btn"
+                  title="Beat sync: match this deck's tempo and beats to Deck {{ other|upper }}, and keep following it. Click again to release.">SYNC</button>
         </div>
       </div>
+
+      {% if id == 'b' %}{{ deck_platter(id) }}{% endif %}
     </div>
 
     <div class="deck-half-bottom">
       <div class="deck-ctrl-row">
-        <div class="deck-ctrl-group">
+        <div class="deck-ctrl-group deck-ctrl-group-tempo">
           <div class="deck-ctrl-header">
             <span class="deck-ctrl-label">TEMPO</span>
-            <span class="deck-ctrl-pct" id="deck-a-tempo-pct">0.0%</span>
+            <button type="button" class="deck-mini-btn" id="deck-{{ id }}-range-btn"
+                    title="Tempo fader range — click to step through ±6, ±10, ±16 and WIDE (±50%)">&plusmn;10</button>
+            <button type="button" class="deck-keylock-btn deck-keylock-on" id="deck-{{ id }}-keylock-btn"
+                    title="Master Tempo: change speed without changing key. Off: speed and pitch move together, like vinyl.">
+              MASTER TEMPO
+            </button>
+            <span class="deck-ctrl-pct" id="deck-{{ id }}-tempo-pct">0.00%</span>
           </div>
           <div class="deck-bpm-row">
             <span class="deck-meta-dot bpm"></span>
-            <input type="text" class="deck-bpm-input" id="deck-a-bpm-input"
-                   value="—" title="Type a target BPM" autocomplete="off" inputmode="decimal">
+            <input type="text" class="deck-bpm-input" id="deck-{{ id }}-bpm-input"
+                   value="—" title="Playing tempo — type a target BPM" autocomplete="off" inputmode="decimal"
+                   aria-label="Deck {{ id|upper }} playing tempo in BPM">
             <span class="deck-bpm-unit">BPM</span>
+            <input type="range" class="deck-range deck-tempo-range" id="deck-{{ id }}-tempo-slider"
+                   min="-10" max="10" step="0.02" value="0" aria-label="Deck {{ id|upper }} tempo"
+                   title="Tempo — double-click to reset to 0%">
           </div>
-          <input type="range" class="deck-range deck-tempo-range" id="deck-a-tempo-slider"
-                 min="-8" max="8" step="0.1" value="0">
         </div>
 
-        <div class="deck-ctrl-group">
+        <div class="deck-ctrl-group deck-ctrl-group-key">
           <div class="deck-ctrl-header">
-            <span class="deck-ctrl-label">PITCH</span>
-            <button type="button" class="deck-keylock-btn deck-keylock-on" id="deck-a-keylock-btn"
-                    title="Key Lock">
-              <span class="deck-keylock-ico">&#x1F512;</span> KEY LOCK
-            </button>
+            <span class="deck-ctrl-label">KEY</span>
+            <button type="button" class="deck-mini-btn" id="deck-{{ id }}-keymatch-btn"
+                    title="Shift this deck's key to match Deck {{ other|upper }}">MATCH {{ other|upper }}</button>
+            <span class="deck-semitone-val" id="deck-{{ id }}-semitone-val">0 st</span>
           </div>
           <div class="deck-pitch-row">
-            <button type="button" class="deck-pitch-step" id="deck-a-pitch-down">-</button>
-            <input type="text" class="deck-key-input" id="deck-a-key-input" value="—" readonly>
-            <span class="deck-semitone-val" id="deck-a-semitone-val">0 st</span>
-            <button type="button" class="deck-pitch-step" id="deck-a-pitch-up">+</button>
+            <button type="button" class="deck-pitch-step" id="deck-{{ id }}-pitch-down" title="Down a semitone" aria-label="Deck {{ id|upper }} key down a semitone">-</button>
+            <input type="text" class="deck-key-input" id="deck-{{ id }}-key-input" value="—" readonly aria-label="Deck {{ id|upper }} playing key">
+            <button type="button" class="deck-pitch-step" id="deck-{{ id }}-pitch-up" title="Up a semitone" aria-label="Deck {{ id|upper }} key up a semitone">+</button>
+            <input type="range" class="deck-range deck-pitch-range" id="deck-{{ id }}-pitch-slider"
+                   min="-6" max="6" step="1" value="0" aria-label="Deck {{ id|upper }} key shift in semitones">
           </div>
-          <input type="range" class="deck-range deck-pitch-range" id="deck-a-pitch-slider"
-                 min="-6" max="6" step="1" value="0">
-        </div>
-
-        <div class="deck-meta-row">
-          <span class="deck-meta-tag"><span class="deck-meta-dot key"></span> <span id="deck-a-orig-key">—</span></span>
-          <span class="deck-meta-tag"><span class="deck-meta-dot dur"></span> <span id="deck-a-dur">—</span></span>
         </div>
       </div>
 
@@ -96,175 +112,114 @@
         <div class="deck-ctrl-group deck-ctrl-group-hotcue">
           <div class="deck-ctrl-header">
             <span class="deck-ctrl-label">HOT CUES</span>
+            <span class="deck-meta-tag"><span class="deck-meta-dot key"></span> <span id="deck-{{ id }}-orig-key">—</span>
+              <span class="deck-meta-dot dur"></span> <span id="deck-{{ id }}-dur">—</span></span>
           </div>
-          <div class="deck-hotcue-row" id="deck-a-hotcue-row">
-            <button type="button" class="deck-hotcue-pad" id="deck-a-hc-0" data-slot="0" title="Click to set — click again to jump — right-click to clear">1</button>
-            <button type="button" class="deck-hotcue-pad" id="deck-a-hc-1" data-slot="1" title="Click to set — click again to jump — right-click to clear">2</button>
-            <button type="button" class="deck-hotcue-pad" id="deck-a-hc-2" data-slot="2" title="Click to set — click again to jump — right-click to clear">3</button>
-            <button type="button" class="deck-hotcue-pad" id="deck-a-hc-3" data-slot="3" title="Click to set — click again to jump — right-click to clear">4</button>
-          </div>
-        </div>
-
-        <div class="deck-ctrl-group">
-          <div class="deck-ctrl-header">
-            <span class="deck-ctrl-label">LOOP</span>
-            <span class="deck-ctrl-pct" id="deck-a-loop-len">4</span>
-          </div>
-          <div class="deck-loop-row">
-            <button type="button" class="deck-loop-btn" id="deck-a-loop-halve" title="Halve loop length">&#189;&times;</button>
-            <button type="button" class="deck-loop-btn deck-loop-btn-in" id="deck-a-loop-in" title="Set loop start at current position">IN</button>
-            <button type="button" class="deck-loop-btn deck-loop-btn-out" id="deck-a-loop-out" title="Set loop end here and start looping">OUT</button>
-            <button type="button" class="deck-loop-btn" id="deck-a-loop-double" title="Double loop length">2&times;</button>
-            <button type="button" class="deck-loop-btn deck-loop-btn-reloop" id="deck-a-reloop" title="Toggle the last loop on/off">LOOP</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ═══ CENTER STRIP ════════════════════════════════════════════════════ -->
-  <div class="deck-center-strip">
-    <button type="button" class="deck-close-btn" id="deck-close-btn" title="Hide decks">&#x2715;</button>
-    <button type="button" class="deck-sync-btn" id="deck-sync-a" title="Match Deck B tempo + beat phase to Deck A">
-      SYNC<br>A&#x2192;B
-    </button>
-    <div class="deck-strip-divider"></div>
-    <button type="button" class="deck-sync-btn" id="deck-sync-b" title="Match Deck A tempo + beat phase to Deck B">
-      SYNC<br>B&#x2192;A
-    </button>
-    <div class="deck-strip-divider"></div>
-    <button type="button" class="deck-sync-btn" id="deck-key-a" title="Shift Deck B key to match Deck A">
-      KEY<br>A&#x2192;B
-    </button>
-    <div class="deck-strip-divider"></div>
-    <button type="button" class="deck-sync-btn" id="deck-key-b" title="Shift Deck A key to match Deck B">
-      KEY<br>B&#x2192;A
-    </button>
-    <div class="deck-strip-divider"></div>
-    <div class="deck-harmony" id="deck-harmony" title="Harmonic compatibility of the two decks' current keys">&#x266B;</div>
-  </div>
-
-  <!-- ═══ DECK B ═══════════════════════════════════════════════════════════ -->
-  <div class="deck-half" id="deck-half-b" data-deck="b">
-
-    <div class="deck-half-top">
-      <div class="deck-info-col">
-        <div class="deck-track-info">
-          <div class="deck-art-wrap">
-            <img class="deck-art-fallback" src="/static/icon-logo-fablegear.png" alt="">
-            <img class="deck-art-img" id="deck-b-art" alt="" style="display:none" onerror="this.style.display='none'" onload="this.style.display=''">
-          </div>
-          <div class="deck-track-text">
-            <div class="deck-track-title" id="deck-b-title">Deck B</div>
-            <div class="deck-track-artist" id="deck-b-artist">Load a track from the library</div>
-          </div>
-        </div>
-
-        <div class="deck-wave-wrap" id="deck-b-wave-wrap">
-          <canvas class="deck-wave-canvas" id="deck-b-wave-canvas"></canvas>
-          <div class="deck-wave-pos" id="deck-b-wave-pos"></div>
-          <div class="deck-wave-times">
-            <span id="deck-b-time-elapsed">0:00</span>
-            <span id="deck-b-time-remaining">-0:00</span>
-          </div>
-        </div>
-
-        <div class="deck-transport">
-          <button type="button" class="deck-btn deck-btn-play" id="deck-b-play-btn" title="Play / Pause">
-            <span class="deck-btn-ico" id="deck-b-play-ico">&#9654;</span> PLAY
-          </button>
-          <button type="button" class="deck-btn deck-btn-cue" id="deck-b-cue-btn" title="Return to start">
-            <span class="deck-btn-ico">&#9632;</span> CUE
-          </button>
-        </div>
-      </div>
-
-      <div class="deck-platter-col">
-        <div class="deck-platter-ring">
-          <div class="deck-vinyl" id="deck-b-vinyl">
-            <div class="deck-vinyl-label"></div>
-          </div>
-        </div>
-        <div class="deck-deck-label">
-          <span class="deck-rpm-label" id="deck-b-rpm">33.0</span>
-          <span class="deck-deck-tag deck-tag-b">B</span>
-        </div>
-      </div>
-    </div>
-
-    <div class="deck-half-bottom">
-      <div class="deck-ctrl-row">
-        <div class="deck-ctrl-group">
-          <div class="deck-ctrl-header">
-            <span class="deck-ctrl-label">TEMPO</span>
-            <span class="deck-ctrl-pct" id="deck-b-tempo-pct">0.0%</span>
-          </div>
-          <div class="deck-bpm-row">
-            <span class="deck-meta-dot bpm"></span>
-            <input type="text" class="deck-bpm-input" id="deck-b-bpm-input"
-                   value="—" title="Type a target BPM" autocomplete="off" inputmode="decimal">
-            <span class="deck-bpm-unit">BPM</span>
-          </div>
-          <input type="range" class="deck-range deck-tempo-range" id="deck-b-tempo-slider"
-                 min="-8" max="8" step="0.1" value="0">
-        </div>
-
-        <div class="deck-ctrl-group">
-          <div class="deck-ctrl-header">
-            <span class="deck-ctrl-label">PITCH</span>
-            <button type="button" class="deck-keylock-btn deck-keylock-on" id="deck-b-keylock-btn"
-                    title="Key Lock">
-              <span class="deck-keylock-ico">&#x1F512;</span> KEY LOCK
-            </button>
-          </div>
-          <div class="deck-pitch-row">
-            <button type="button" class="deck-pitch-step" id="deck-b-pitch-down">-</button>
-            <input type="text" class="deck-key-input" id="deck-b-key-input" value="—" readonly>
-            <span class="deck-semitone-val" id="deck-b-semitone-val">0 st</span>
-            <button type="button" class="deck-pitch-step" id="deck-b-pitch-up">+</button>
-          </div>
-          <input type="range" class="deck-range deck-pitch-range" id="deck-b-pitch-slider"
-                 min="-6" max="6" step="1" value="0">
-        </div>
-
-        <div class="deck-meta-row">
-          <span class="deck-meta-tag"><span class="deck-meta-dot key"></span> <span id="deck-b-orig-key">—</span></span>
-          <span class="deck-meta-tag"><span class="deck-meta-dot dur"></span> <span id="deck-b-dur">—</span></span>
-        </div>
-      </div>
-
-      <div class="deck-ctrl-row">
-        <div class="deck-ctrl-group deck-ctrl-group-hotcue">
-          <div class="deck-ctrl-header">
-            <span class="deck-ctrl-label">HOT CUES</span>
-          </div>
-          <div class="deck-hotcue-row" id="deck-b-hotcue-row">
-            <button type="button" class="deck-hotcue-pad" id="deck-b-hc-0" data-slot="0" title="Click to set — click again to jump — right-click to clear">1</button>
-            <button type="button" class="deck-hotcue-pad" id="deck-b-hc-1" data-slot="1" title="Click to set — click again to jump — right-click to clear">2</button>
-            <button type="button" class="deck-hotcue-pad" id="deck-b-hc-2" data-slot="2" title="Click to set — click again to jump — right-click to clear">3</button>
-            <button type="button" class="deck-hotcue-pad" id="deck-b-hc-3" data-slot="3" title="Click to set — click again to jump — right-click to clear">4</button>
+          <div class="deck-hotcue-row" id="deck-{{ id }}-hotcue-row">
+            {% for slot in range(4) %}
+            <button type="button" class="deck-hotcue-pad" id="deck-{{ id }}-hc-{{ slot }}" data-slot="{{ slot }}" title="Click to set — click again to jump — right-click to clear">{{ slot + 1 }}</button>
+            {% endfor %}
           </div>
         </div>
 
         <div class="deck-ctrl-group">
           <div class="deck-ctrl-header">
             <span class="deck-ctrl-label">LOOP</span>
-            <span class="deck-ctrl-pct" id="deck-b-loop-len">4</span>
+            <span class="deck-ctrl-pct" id="deck-{{ id }}-loop-len">—</span>
           </div>
           <div class="deck-loop-row">
-            <button type="button" class="deck-loop-btn" id="deck-b-loop-halve" title="Halve loop length">&#189;&times;</button>
-            <button type="button" class="deck-loop-btn deck-loop-btn-in" id="deck-b-loop-in" title="Set loop start at current position">IN</button>
-            <button type="button" class="deck-loop-btn deck-loop-btn-out" id="deck-b-loop-out" title="Set loop end here and start looping">OUT</button>
-            <button type="button" class="deck-loop-btn" id="deck-b-loop-double" title="Double loop length">2&times;</button>
-            <button type="button" class="deck-loop-btn deck-loop-btn-reloop" id="deck-b-reloop" title="Toggle the last loop on/off">LOOP</button>
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-loop-halve" title="Halve loop length">&#189;&times;</button>
+            <button type="button" class="deck-loop-btn deck-loop-btn-in" id="deck-{{ id }}-loop-in" title="Set loop start at current position">IN</button>
+            <button type="button" class="deck-loop-btn deck-loop-btn-out" id="deck-{{ id }}-loop-out" title="Set loop end here and start looping">OUT</button>
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-loop-double" title="Double loop length">2&times;</button>
+            <button type="button" class="deck-loop-btn deck-loop-btn-reloop" id="deck-{{ id }}-reloop" title="Toggle the loop. With no loop set, starts a 4-beat loop on the beat.">LOOP</button>
+          </div>
+        </div>
+
+        <div class="deck-ctrl-group deck-ctrl-group-grid">
+          <div class="deck-ctrl-header">
+            <span class="deck-ctrl-label">BEAT GRID</span>
+            <span class="deck-ctrl-pct" id="deck-{{ id }}-grid-bpm" title="Track tempo the grid is drawn at">—</span>
+          </div>
+          <div class="deck-loop-row">
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-grid-half" title="Grid is twice too fast: halve the tempo">&#189;&times;</button>
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-grid-double" title="Grid is half-time (e.g. drum and bass read as 87): double the tempo">2&times;</button>
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-grid-32" title="Grid reads two beats for every three (e.g. 117 for 175): multiply the tempo by 3/2">&#215;1.5</button>
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-grid-23" title="Grid reads three beats for every two: multiply the tempo by 2/3">&#215;&#8532;</button>
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-grid-tap" title="Tap along with the beat (4 or more taps) to set the tempo by ear">TAP</button>
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-grid-left" title="Slide the grid 5 ms earlier (Shift: 1 ms)">&#9666;</button>
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-grid-right" title="Slide the grid 5 ms later (Shift: 1 ms)">&#9656;</button>
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-grid-one" title="Put beat 1 of the bar at the current position">|1</button>
+            <button type="button" class="deck-loop-btn" id="deck-{{ id }}-grid-reset" title="Discard manual grid changes and go back to the library tempo">&#8634;</button>
           </div>
         </div>
       </div>
     </div>
+  </div>
+{% endmacro %}
+
+{% macro mixer_channel(id) %}
+    <div class="mx-channel mx-channel-{{ id }}">
+      <div class="mx-knobs">
+        <div class="mx-ctl"><div class="mx-knob" data-mx="trim" data-deck="{{ id }}" data-label="Deck {{ id|upper }} trim" title="Trim ±12 dB — double-click to reset"></div><span>TRIM</span></div>
+        <div class="mx-ctl"><div class="mx-knob" data-mx="high" data-deck="{{ id }}" data-label="Deck {{ id|upper }} high EQ" title="High — double-click to reset"></div><span>HI</span></div>
+        <div class="mx-ctl"><div class="mx-knob" data-mx="mid" data-deck="{{ id }}" data-label="Deck {{ id|upper }} mid EQ" title="Mid — double-click to reset"></div><span>MID</span></div>
+        <div class="mx-ctl"><div class="mx-knob" data-mx="low" data-deck="{{ id }}" data-label="Deck {{ id|upper }} low EQ" title="Low — double-click to reset"></div><span>LOW</span></div>
+      </div>
+      <div class="mx-strip">
+        <div class="mx-meter" id="deck-meter-{{ id }}" aria-hidden="true"><i></i></div>
+        <div class="mx-fader" data-mx="fader" data-deck="{{ id }}" data-orient="v" data-label="Deck {{ id|upper }} channel fader" title="Channel {{ id|upper }} level"></div>
+      </div>
+    </div>
+{% endmacro %}
+
+<section id="deck-panel" class="deck-panel" aria-label="Live decks">
+
+  <!-- ═══ Stacked scrolling waveforms ═════════════════════════════════════ -->
+  <div class="deck-stack">
+    <div class="deck-stack-waves">
+      <div class="deck-zoom deck-zoom-a" id="deck-a-zoom-wrap" title="Deck A — drag to scrub">
+        <canvas id="deck-a-zoom-canvas"></canvas>
+        <span class="deck-zoom-tag deck-tag-a">A</span>
+      </div>
+      <div class="deck-phase" id="deck-phase" title="Beat alignment: where Deck B's beats fall against Deck A's. Centre = locked.">
+        <span class="deck-phase-mid"></span>
+        <span class="deck-phase-dot" id="deck-phase-dot"></span>
+      </div>
+      <div class="deck-zoom deck-zoom-b" id="deck-b-zoom-wrap" title="Deck B — drag to scrub">
+        <canvas id="deck-b-zoom-canvas"></canvas>
+        <span class="deck-zoom-tag deck-tag-b">B</span>
+      </div>
+    </div>
+    <div class="deck-stack-tools">
+      <button type="button" class="deck-close-btn" id="deck-close-btn" title="Hide decks" aria-label="Hide decks">&#x2715;</button>
+      <button type="button" class="deck-mini-btn" id="deck-zoom-in" title="Zoom in" aria-label="Zoom waveforms in">+</button>
+      <button type="button" class="deck-mini-btn" id="deck-zoom-out" title="Zoom out" aria-label="Zoom waveforms out">&minus;</button>
+    </div>
+  </div>
+
+  <div class="deck-row">
+    {{ deck_half('a', 'b') }}
+
+    <!-- ═══ MIXER ═════════════════════════════════════════════════════════ -->
+    <div class="deck-mixer" id="deck-mixer" aria-label="Mixer">
+      <div class="mx-top">
+        {{ mixer_channel('a') }}
+        <div class="mx-master">
+          <div class="mx-ctl"><div class="mx-knob" data-mx="master" data-min="0" data-max="1" data-default="0.8" data-label="Master level" title="Master level — double-click to reset"></div><span>MASTER</span></div>
+          <div class="mx-meter mx-meter-master" id="deck-meter-master" aria-hidden="true"><i></i></div>
+          <div class="deck-harmony" id="deck-harmony" title="Harmonic compatibility of the two decks' current keys">&#x266B;</div>
+        </div>
+        {{ mixer_channel('b') }}
+      </div>
+      <div class="mx-xfade">
+        <span class="deck-deck-tag deck-tag-a">A</span>
+        <div class="mx-fader" data-mx="xfade" data-orient="h" data-default="0.5" data-label="Crossfader" title="Crossfader — double-click to centre"></div>
+        <span class="deck-deck-tag deck-tag-b">B</span>
+      </div>
+    </div>
+
+    {{ deck_half('b', 'a') }}
   </div>
 
 </section>
-
-<!-- Dual audio elements for independent deck playback -->
-<audio id="deck-audio-a" preload="none" style="display:none"></audio>
-<audio id="deck-audio-b" preload="none" style="display:none"></audio>
