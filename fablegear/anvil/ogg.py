@@ -342,7 +342,7 @@ def write_comments(data: bytes, comments: list[tuple[str, str]]) -> bytes:
         raise CorruptHeader("Ogg file has no pages")
     serial = pages[0].serial
 
-    packets, ending_granule = _packets_from_pages(pages)
+    packets, _granules = _packets_from_pages(pages)
     if len(packets) < 2:
         raise CorruptHeader("Ogg stream has no comment packet")
 
