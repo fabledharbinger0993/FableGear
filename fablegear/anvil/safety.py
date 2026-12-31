@@ -30,6 +30,7 @@ import os
 import shutil
 import tempfile
 import threading
+import zlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -96,9 +97,9 @@ def exclusive(path: Path) -> Iterator[None]:
     A tag write reads the whole file, merges, and replaces it. Two writers that both read
     before either replaces would each build from the same old bytes, and the second replace
     would silently drop the first one's tags. This serializes them: a lock per path inside
-    the process, and an advisory flock on the file for other processes (the app and a CLI
-    run, say). flock is best-effort: some filesystems refuse it, and a writer that is not
-    Anvil ignores it, which is why atomic_write also checks `expected` before replacing.
+    the process, and an advisory flock for other processes (the app and a CLI run, say),
+    held until the write has been verified and checkpointed. A writer that is not Anvil
+    ignores it, which is why atomic_write also checks `expected` before replacing.
     """
     key = os.path.realpath(path)
     with _path_locks_guard:
@@ -106,7 +107,7 @@ def exclusive(path: Path) -> Iterator[None]:
         _path_locks[key] = (lock, users + 1)
     try:
         with lock:
-            fd = _flock(path)
+            fd = _flock(key)
             try:
                 yield
             finally:
@@ -121,25 +122,47 @@ def exclusive(path: Path) -> Iterator[None]:
                 _path_locks[key] = (lock, users - 1)
 
 
-def _flock(path: Path) -> int | None:
-    """An exclusive flock on the file currently at `path`, or None where that is not possible."""
+_LOCK_BUCKETS = 256
+
+
+def _lock_dir() -> Path:
+    """Where the lock files live: the user's FableGear folder, or their temp folder."""
+    for base in (Path.home() / ".fablegear", Path(tempfile.gettempdir()) / f"anvil-{os.getuid()}"):
+        directory = base / "locks"
+        try:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            continue
+        return directory
+    raise OSError("no folder for lock files")
+
+
+def _flock(key: str) -> int | None:
+    """
+    An exclusive flock for the file whose real path is `key`, or None where that is not
+    possible. The lock is taken on a small file of our own, not on the audio file: the
+    audio file is replaced by every write (a lock on it dies with the old inode), and it
+    may sit on a volume that refuses flock (exFAT, a network share). Paths are spread over
+    a fixed set of lock files, so nothing accumulates; two paths that share one only wait
+    for each other.
+    """
     if fcntl is None:
         return None
-    while True:
-        try:
-            fd = os.open(path, os.O_RDONLY)
-        except OSError:
-            return None
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            # A writer that held the lock replaced the file while we waited: our lock is on
-            # the old inode, which no longer guards anything. Take it again on the new file.
-            if os.fstat(fd).st_ino == os.stat(path).st_ino:
-                return fd
-        except OSError:
-            os.close(fd)
-            return None
+    bucket = zlib.crc32(os.fsencode(key)) % _LOCK_BUCKETS
+    try:
+        fd = os.open(
+            _lock_dir() / f"{bucket:02x}.lock",
+            os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError:
         os.close(fd)
+        return None
+    return fd
 
 
 def atomic_write(

@@ -141,3 +141,25 @@ def test_clear_fields_takes_the_same_hold(tmp_path):
 
     got = anvil.read_fields(path)
     assert (got.album, got.bpm, got.title) == (None, 174.0, "Title")
+
+
+def test_a_one_shot_force_list_covers_every_field(tmp_path):
+    path = _mp3(tmp_path)
+    anvil.write_fields(path, TrackFields(title="Old", artist="Old"))
+    anvil.write_fields(path, TrackFields(title="New", artist="New"), force=(n for n in ("title", "artist")))
+    got = anvil.read_fields(path)
+    assert (got.title, got.artist) == ("New", "New")
+
+
+def test_the_process_lock_is_not_on_the_audio_file(tmp_path, monkeypatch):
+    # The audio file is replaced by every write and may sit on a volume that refuses flock,
+    # so the lock is a file of our own that stays put.
+    monkeypatch.setattr(safety, "_lock_dir", lambda: tmp_path / "locks")
+    (tmp_path / "locks").mkdir()
+    music = tmp_path / "music"
+    music.mkdir()
+    path = _mp3(music)
+    with safety.exclusive(path):
+        held = list((tmp_path / "locks").iterdir())
+        assert len(held) == 1 and held[0].suffix == ".lock"
+        assert [p.name for p in music.iterdir()] == [path.name]

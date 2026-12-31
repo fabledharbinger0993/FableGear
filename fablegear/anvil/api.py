@@ -366,6 +366,8 @@ def write_fields(
     written as v2.4. `version` has no meaning for FLAC/Ogg/MP4 and is ignored.
     """
     path = Path(path)
+    if not isinstance(force, bool):
+        force = frozenset(force)  # a generator would be spent by the first field, or the first attempt
     return _exclusively(path, lambda: _write_fields_once(path, fields, force, version, checkpoint, verify))
 
 

@@ -3309,6 +3309,23 @@ check and the rename; a filesystem whose mtime is coarse and whose inode numbers
 (exFAT), where a same-size rewrite inside one mtime tick would pass the stamp. A nested
 `write_fields` on the same path from inside a checkpoint callback would deadlock; nothing does that.
 
+### 33.1 Review follow-up (2026-12-31)
+
+- **The process lock moved off the audio file.** It was a `flock` on the file being written. That
+  file is replaced by every write, so the lock died with the old inode before verification and
+  the checkpoint ran, and a volume that refuses `flock` (exFAT, a network share) left other
+  processes unguarded. It is now a `flock` on one of 256 small files under `~/.fablegear/locks/`
+  (temp folder as fallback), chosen by a hash of the real path, held for the whole
+  read-merge-write-verify-checkpoint. Two paths that share a lock file only wait for each other.
+  Supersedes layer 1 above and removes the inode re-check.
+- **`force=` given as a generator** was spent by the first field it was checked against (older
+  than this change) and by the first attempt of a retry. `write_fields` now freezes it once.
+- **Still open, by choice.** No timeout on the lock wait. A nested write to the same path from a
+  checkpoint callback deadlocks (nothing does it). The stamp check still cannot see a same-size
+  rewrite inside one mtime tick on exFAT, nor a non-Anvil writer in the instant before the rename.
+  No lock on a platform without `fcntl` (Windows; the app is macOS only today). A CLI run under a
+  different HOME than the app would use a different lock folder; the stamp check still applies.
+
 ## How to add to this doc
 
 Append a new dated section (`## N. <short title>`) rather than editing existing sections'
