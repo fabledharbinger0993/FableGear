@@ -44,6 +44,12 @@ mutagen/essentia/librosa.
 > audio only and carries the original's metadata over byte for byte (`anvil/carry.py`). The same run
 > put Iron's tempo at 11 of 11 on house/techno and 0 of 6 on drum and bass against Rekordbox. See §34.
 
+> **2026-12-31 (Anvil Ogg, tool review):** an Anvil tag write on Ogg no longer re-pages audio: header
+> pages are rebuilt, audio pages are copied as they stand. The old re-paging stamped moved pages with
+> the wrong granule position and ffmpeg decoded 1,024 frames short. A review of all three tools found
+> more, none fixed yet: Quench wipes tags on WAV and drops Serato frames on MP3, and Iron's BPM is
+> 0.05-0.35 off on perfect click tracks. See §32.
+
 > **2026-10-20 (key net, USB export, Quench → DB):** key detection is now a small tonic-equivariant net
 > fitted on 29,291 Rekordbox-analysed tracks: **61.6% -> 63.4% exact on 3,000 untouched tracks**
 > (146 fixed / 94 broken, McNemar p = 0.001), chosen by a rule declared before the untouched set was
@@ -3225,6 +3231,56 @@ python dev/scripts/experiments/tempo_holdout.py score --run R.jsonl --earcheck E
 
 Aggregate results: `dev/docs/iron/benchmarks/2026-10-20_key_scale_and_tempo_holdout.json`. Per-track
 files stay in `~/FableGearTestbed/` (outside the repo).
+
+## 32. Anvil Ogg: audio pages are no longer re-paged; findings from a three-tool review (2026-12-31)
+
+Labels as in §27: **demonstrated**, **inferred**. Everything here was run in a cloud session with ffmpeg
+6.1.1 on Linux and synthetic audio only; no real music and no ffmpeg 9.x was available.
+
+### 32.1 Anvil Ogg (fixed in this change)
+
+- **Demonstrated:** `ogg.write_comments` re-packed every packet into new pages (255 segments each) and
+  gave each new page the granule position of the ORIGINAL page its last packet sat on. On a 30 s Vorbis
+  file 32 pages became 8; the first audio page claimed sample 269,312 where its packets end at 260,096;
+  ffmpeg decoded 1,321,984 frames instead of 1,323,008. The old test compared only the shared PCM
+  prefix, so it passed.
+- This is also the `test_rewrite_preserves_decodable_audio[vorbis_file]` failure that appeared when the
+  macOS runner moved from Homebrew ffmpeg 9.0.2 to 9.1 (**inferred**: 9.1 was not available here to
+  confirm the same cause; the PR's CI run is the check).
+- **Fix:** only the header pages are rebuilt. Audio pages are copied as they stand; their sequence
+  numbers (and CRCs) shift only when the header page count changes. A file whose header packets share
+  a page with audio, or that holds more than one logical stream, is refused with `UnsupportedFormat`
+  (the app then falls back as it does for any container Anvil declines).
+- Tests: exact PCM equality replaces the prefix comparison; new tests pin every audio page's flags,
+  granule, segment table and body across a write that grows the comment packet to 150 KB and one that
+  shrinks it again. The new tests fail on the old code (6 of 15) and pass on the new.
+
+**Review follow-up, same day.** Three edge cases from review of the change are now pinned by tests:
+a second beginning-of-stream page (a chained file that reuses the serial number) is refused like a
+second serial; that check runs before packets are assembled, so a mixed file is `UnsupportedFormat`
+and not `CorruptHeader`; and a stream with no audio pages keeps the end-of-stream mark on its last
+header page.
+
+### 32.2 Review findings not yet acted on (all demonstrated unless marked)
+
+- **Quench, WAV:** six fields written by Anvil, then `quench.level`: Anvil reads back none. AIFF and
+  FLAC keep all six. Forge writes tags before it levels, so a levelled WAV ends the run untagged.
+  `test_quench_formats.py` checks WAV bit depth only.
+- **Quench, MP3:** a rewrite drops POPM and GEOB (Serato Markers2, Serato BeatGrid), turns COMM into a
+  TXXX, and re-encodes a 128 kbps file at 320 kbps (4.8 MB to 12.0 MB). An Anvil write on the same file
+  keeps every frame, so Anvil can carry the original tag block across the rewrite.
+- **Iron tempo precision:** on 240 s synthetic kick+hat tracks Iron reads 125.00 as 125.05, 127.84 as
+  127.60, 140.00 as 139.70 (median error 0.1 BPM, max 0.35). A whole-window coherent comb fit around
+  the chosen tempo recovered all nine test tempos to within 0.002 BPM and beat phase to 3-8 ms. That is
+  a refinement at an already-decided tempo, not a §5 cross-period comparison. Not tried on real music.
+- **Iron beat grid:** with the true BPM supplied, `detect_beat_grid` put beat 1 15-38 ms late on four of
+  five synthetic tempos (23.2 ms frames; `dsp.track_beats` rounds the period to whole frames). Perfectly
+  even 4/4 kicks read as 3/4 at 119.3, 121.1, 125.0, 127.1, 131.4 and 133.7 BPM, the tempos whose period
+  in frames ends in about 1/3 or 2/3, and as 4/4 at 120, 123, 124, 126 and 128. **Inferred:** this is a
+  cause of §17.4's remaining false 3/4 calls.
+- **Anvil safety:** `atomic_write` runs the read-back check after `os.replace`, so a failed check leaves
+  the new file in place. `read_fields`/`write_fields` load the whole file (542 MB peak for a 106 MB WAV).
+- Full write-up with the ranked list: the project's "Anvil, Iron and Quench review" document.
 
 ## 34. Quench: a levelled file keeps its tags; first run of all four tools on real library files (2026-12-31)
 

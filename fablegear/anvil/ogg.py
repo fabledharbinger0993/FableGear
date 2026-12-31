@@ -15,12 +15,21 @@ the setup header. Every packet after that is audio.
 
 Why this is the harder half of family B: unlike FLAC's simple metadata-block
 list, an Ogg page's granule_position records "how much audio has completed as
-of this page," and every page has its own CRC32 over its own bytes. Growing
-or shrinking the comment packet can shift exactly where later pages'
-boundaries fall, so this module re-derives the entire page layout from the
-packet sequence rather than patching bytes in place -- and it does so by
-walking the ORIGINAL file's packet-to-granule-position mapping, so every
-audio packet keeps the granule position it actually had, unchanged.
+of this page," and every page has its own CRC32 over its own bytes.
+
+So a tag write rebuilds only the HEADER pages (the ones holding the
+identification, comment and setup packets) and copies every audio page as it
+stands: same packets per page, same granule_position, same flags. The only
+field of an audio page that may change is its page sequence number, when the
+new comment packet needs more or fewer header pages than the old one did, and
+then that page's CRC with it.
+
+An earlier version re-packed the audio packets into new pages as well, and
+gave each new page the granule_position of the ORIGINAL page its last packet
+came from. That is only right when the page boundaries do not move; when they
+do, the stamp names a position the page's packets do not reach, and decoders
+that trust it (ffmpeg does) return a different number of samples than the
+file held before the write.
 """
 
 from __future__ import annotations
@@ -256,13 +265,37 @@ def _plan_pages(
     return pages
 
 
+def _serialize_page(flags: int, granule: int, serial: int, seq: int, segments: bytes, data: bytes) -> bytes:
+    """One complete page, CRC included."""
+    header = bytearray()
+    header += OGGS_MAGIC
+    header.append(0)  # version
+    header.append(flags)
+    header += granule.to_bytes(8, "little")
+    header += serial.to_bytes(4, "little")
+    header += seq.to_bytes(4, "little")
+    header += b"\x00\x00\x00\x00"  # CRC placeholder
+    header.append(len(segments))
+    header += bytes(segments)
+    raw = bytes(header) + bytes(data)
+    crc = _ogg_crc32(raw)
+    return raw[:22] + crc.to_bytes(4, "little") + raw[26:]
+
+
 def _build_pages(
     packets: list[bytes],
     ending_granule: list[int],
     serial: int,
     forced_breaks: frozenset[int] = frozenset(),
-) -> bytes:
-    """Re-page a packet sequence from scratch. See _plan_pages for the layout logic."""
+    *,
+    ends_stream: bool = True,
+) -> tuple[bytes, int]:
+    """
+    Page a packet sequence from scratch, numbering pages from 0. Returns (bytes, page count).
+    See _plan_pages for the layout logic. `ends_stream=False` is for a run of pages that
+    other pages follow (the header pages of a tag write), so its last page is not marked
+    end-of-stream.
+    """
     pages = _plan_pages(packets, ending_granule, forced_breaks)
 
     out = bytearray()
@@ -273,24 +306,31 @@ def _build_pages(
             flags |= _FLAG_CONTINUED
         if seq == 0:
             flags |= _FLAG_BOS
-        if seq == len(pages) - 1:
+        if ends_stream and seq == len(pages) - 1:
             flags |= _FLAG_EOS
+        out += _serialize_page(flags, granule, serial, seq, bytes(page.segments), bytes(page.data))
 
-        header = bytearray()
-        header += OGGS_MAGIC
-        header.append(0)  # version
-        header.append(flags)
-        header += granule.to_bytes(8, "little")
-        header += serial.to_bytes(4, "little")
-        header += seq.to_bytes(4, "little")
-        header += b"\x00\x00\x00\x00"  # CRC placeholder
-        header.append(len(page.segments))
-        header += bytes(page.segments)
-        raw = bytes(header) + bytes(page.data)
-        crc = _ogg_crc32(raw[:22] + b"\x00\x00\x00\x00" + raw[26:])
-        out += raw[:22] + crc.to_bytes(4, "little") + raw[26:]
+    return bytes(out), len(pages)
 
-    return bytes(out)
+
+def _header_page_count(pages: list[_Page], header_count: int) -> int:
+    """
+    How many leading pages hold the stream's `header_count` header packets, and nothing else.
+
+    Both encapsulation specs require the header packets to end on a page boundary, with audio
+    starting on a fresh page. A file that breaks that rule (audio sharing a page with a
+    header) cannot have its header pages replaced without re-paging audio, so it is refused
+    rather than rewritten with granule positions this module would have to invent.
+    """
+    done = 0
+    for index, page in enumerate(pages):
+        done += sum(1 for length in page.segments if length < 255)
+        if done >= header_count:
+            ends_on_boundary = bool(page.segments) and page.segments[-1] < 255
+            if done > header_count or not ends_on_boundary:
+                raise UnsupportedFormat("Ogg header packets share a page with audio; not rewriting")
+            return index + 1
+    raise CorruptHeader("Ogg stream ends inside its header packets")
 
 
 def write_comments(data: bytes, comments: list[tuple[str, str]]) -> bytes:
@@ -301,8 +341,14 @@ def write_comments(data: bytes, comments: list[tuple[str, str]]) -> bytes:
     if not pages:
         raise CorruptHeader("Ogg file has no pages")
     serial = pages[0].serial
+    if any(page.serial != serial or page.flags & _FLAG_BOS for page in pages[1:]):
+        # Multiplexed or chained streams number their pages per stream (a chained stream may
+        # even reuse the serial number, so a second beginning-of-stream page is checked too);
+        # renumbering them as one run would corrupt the others. Checked before any packet is
+        # assembled, so a mixed file is refused as unsupported and never misread as corrupt.
+        raise UnsupportedFormat("Ogg file holds more than one logical stream; not rewriting")
 
-    packets, ending_granule = _packets_from_pages(pages)
+    packets, _granules = _packets_from_pages(pages)
     if len(packets) < 2:
         raise CorruptHeader("Ogg stream has no comment packet")
 
@@ -314,8 +360,26 @@ def write_comments(data: bytes, comments: list[tuple[str, str]]) -> bytes:
         new_packet = encode_opus_tags_packet(comments)
         header_count = 2  # ident (OpusHead), tags (OpusTags)
 
-    packets[1] = new_packet
-    # The identification packet must be alone on the stream's first page, and
-    # header packets must not share a page with audio -- see _plan_pages.
-    forced_breaks = frozenset({0, header_count - 1})
-    return _build_pages(packets, ending_granule, serial, forced_breaks)
+    n_header_pages = _header_page_count(pages, header_count)
+
+    headers = packets[:header_count]
+    headers[1] = new_packet
+    # The identification packet must be alone on the stream's first page -- see _plan_pages.
+    # Header pages carry granule position 0.
+    # A stream with no audio pages ends on its last header page; keep that end-of-stream mark.
+    audio_pages = pages[n_header_pages:]
+    ends_on_headers = not audio_pages and bool(pages[n_header_pages - 1].flags & _FLAG_EOS)
+    new_headers, n_new = _build_pages(
+        headers, [0] * header_count, serial, frozenset({0}), ends_stream=ends_on_headers,
+    )
+
+    # Audio pages are copied as they stand. Only when the header page count changed do their
+    # sequence numbers (and so their CRCs) move; packets, granule positions and flags never do.
+    shift = n_new - n_header_pages
+    out = bytearray(new_headers)
+    for page in audio_pages:
+        out += _serialize_page(
+            page.flags, page.granule, page.serial, (page.seq + shift) & 0xFFFFFFFF,
+            page.segments, page.data,
+        )
+    return bytes(out)
