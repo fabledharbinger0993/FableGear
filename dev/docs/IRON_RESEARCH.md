@@ -3376,6 +3376,10 @@ Still open (the first is now closed), none new in this change:
 - The carry-over holds both files in memory. A file too large for that fails cleanly
   (`RewriteFailed`, original untouched); a streaming version is not written.
 
+- **Flagged ID3 frames (review, 2026-12-31).** Anvil serialises frames with zero flags, so dropping a
+  loudness frame from a tag that also holds a compressed, encrypted or grouped frame would have
+  left that frame unreadable. Such a tag is now carried as it stands, stale loudness values included.
+
 ## How to add to this doc
 
 Append a new dated section (`## N. <short title>`) rather than editing existing sections'

@@ -115,6 +115,10 @@ def _id3_without_loudness(data: bytes, kind: str) -> bytes:
         kept.append(frame)
     if len(kept) == len(tag.frames):
         return data
+    if any(frame.flags & 0x00FF for frame in kept):
+        # A compressed, encrypted or grouped frame: Anvil writes frames without flags, so
+        # re-serialising would make that frame unreadable. Keep the whole tag as it stands.
+        return data
     tag.frames = kept
     return containers.install_id3(data, kind, id3.serialize_tag(tag))
 

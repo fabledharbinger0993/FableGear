@@ -369,3 +369,27 @@ def test_carry_keeps_loudness_tags_unless_told_the_level_changed(tmp_path):
     data = path.read_bytes()
     assert b"REPLAYGAIN_TRACK_GAIN" in carry_metadata(data, data)
     assert b"REPLAYGAIN_TRACK_GAIN" not in carry_metadata(data, data, drop_loudness=True)
+
+
+def test_a_tag_with_a_flagged_frame_is_carried_untouched():
+    # Anvil writes frames without flags, so dropping a loudness frame from a tag that also
+    # holds a compressed or encrypted frame would leave that frame unreadable.
+    from anvil import id3
+    from anvil.carry import _id3_without_loudness
+    from anvil.containers import MP3
+
+    def tag(flags):
+        return id3.ID3Tag(version=4, frames=[
+            id3.Frame("TXXX", id3.encode_txxx("REPLAYGAIN_TRACK_GAIN", "-7.2 dB", 4)),
+            id3.Frame("GEOB", b"\x00\x00\x00\x10opaque-compressed", flags),
+        ])
+
+    plain = id3.serialize_tag(tag(0)) + b"\xff\xfb\x90\x44" + bytes(400)
+    assert b"REPLAYGAIN" not in _id3_without_loudness(plain, MP3)
+
+    blob = bytearray(id3.serialize_tag(tag(0)))
+    at = blob.index(b"GEOB")
+    blob[at + 9] = 0x08  # the v2.4 "compressed" format flag
+    flagged = bytes(blob) + b"\xff\xfb\x90\x44" + bytes(400)
+    assert id3.parse_tag(flagged[:len(blob)]).frames[1].flags == 0x08
+    assert _id3_without_loudness(flagged, MP3) is flagged
