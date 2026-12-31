@@ -1027,7 +1027,8 @@ def _run_shared_report(args, all_results, root_sections, _quarantine_dir) -> Non
         report_lines = [
             "\nDone.\n",
             f"{normalised} tracks were re-encoded to match the loudness target.",
-            f"{total - normalised - errored} were already at the right level and skipped.",
+            f"{total - normalised - errored} were left as they are: already at the right level, "
+            "no safe headroom, a change too small to be worth a rewrite, or a format that is not levelled.",
         ]
     elif normalise:
         report_lines = [
@@ -2651,7 +2652,8 @@ def cmd_process(args: argparse.Namespace) -> None:
         report_lines = [
             "\nDone.\n",
             f"{normalised} tracks were re-encoded to match the loudness target.",
-            f"{total - normalised - errored} were already at the right level and skipped.",
+            f"{total - normalised - errored} were left as they are: already at the right level, "
+            "no safe headroom, a change too small to be worth a rewrite, or a format that is not levelled.",
         ]
     elif normalise:
         # Full process mode
