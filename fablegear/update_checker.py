@@ -70,13 +70,17 @@ def check_now() -> dict:
     """
     log.info("update_checker: checking for FableGear updates …")
 
-    # 1. Update local git knowledge
-    script_dir = Path(__file__).parent
-    if not _BUNDLED:
-        subprocess.run(["git", "fetch", "--tags"], cwd=script_dir, capture_output=True)
-
-    # 2. Get local version once
+    # 1. Local version. Only a git checkout has tags worth refreshing: an installed copy or a
+    #    bundled app must not run git at all, and a missing or hung git must not kill the check.
     current_version, is_git = _local_version()
+    if is_git:
+        try:
+            subprocess.run(["git", "fetch", "--tags"], cwd=Path(__file__).parent,
+                           capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        else:
+            current_version, is_git = _local_version()
 
     try:
         # 3. Fetch remote info
