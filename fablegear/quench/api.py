@@ -28,7 +28,7 @@ from anvil.carry import carry_metadata
 from anvil.errors import AnvilError
 from quench.codecs import NORMALISABLE_SUFFIXES, codec_args, has_room_for
 from quench.errors import MeasureFailed, NotEnoughSpace, RewriteFailed, UnsupportedFormat
-from quench.schema import GainPlan, Loudness, QuenchResult
+from quench.schema import FORCED_MIN_GAIN_DB, MIN_GAIN_DB, GainPlan, Loudness, QuenchResult
 
 log = logging.getLogger(__name__)
 
@@ -254,7 +254,8 @@ def level(
 
     Skips, with a reason rather than an error, when the container is one Quench will not
     rewrite, when the file is already within *tolerance* of the target (unless *force*),
-    or when the true-peak *ceiling* leaves no headroom for the boost. A measurement or
+    when the true-peak *ceiling* leaves no headroom for the boost, or when the gain that is
+    safe to apply is under MIN_GAIN_DB (unless *force*): too small to be worth a rewrite. A measurement or
     rewrite failure lands in `result.error`; this function does not raise for one file,
     so a batch keeps going.
     """
@@ -274,8 +275,11 @@ def level(
         return result
 
     result.plan = plan_gain(result.before, target, ceiling)
-    if not result.plan.worth_applying:
-        result.skipped, result.skip_reason = True, "no_headroom"
+    floor = FORCED_MIN_GAIN_DB if force else MIN_GAIN_DB
+    if abs(result.plan.applied_db) < floor:
+        # Nothing safe to apply at all, or a change too small to be worth a rewrite.
+        reason = "no_headroom" if abs(result.plan.applied_db) < FORCED_MIN_GAIN_DB else "gain_too_small"
+        result.skipped, result.skip_reason = True, reason
         return result
 
     try:

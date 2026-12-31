@@ -11,9 +11,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-# Below this, applying gain isn't worth a full re-encode: the change is inaudible, and on a
-# lossy format the rewrite costs a generation of quality.
-MIN_GAIN_DB: float = 0.1
+# Below this, applying gain isn't worth a full re-encode: the change is hard to hear, and on a
+# lossy format the rewrite costs a generation of quality (and moves the audio by the encoder
+# delay, under cue points stored in time). It was 0.1 until a run on real library files had
+# Quench re-encode a 320k MP3 for +0.63 dB and an AIFF for +0.12 dB, each still far short of
+# the target because the true-peak ceiling had capped the boost.
+MIN_GAIN_DB: float = 1.0
+
+# With force=True the caller has asked for the rewrite, so only a plan of (near) nothing is skipped.
+FORCED_MIN_GAIN_DB: float = 0.05
 
 
 @dataclass(frozen=True)
@@ -64,5 +70,5 @@ class QuenchResult:
     plan: GainPlan | None = None
     levelled: bool = False
     skipped: bool = False
-    skip_reason: str = ""  # "unsupported_format" | "in_tolerance" | "no_headroom" | ""
+    skip_reason: str = ""  # "unsupported_format" | "in_tolerance" | "no_headroom" | "gain_too_small" | ""
     error: str = ""

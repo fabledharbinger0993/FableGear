@@ -3272,8 +3272,9 @@ ffmpeg 9.x in this change; the Linux run was ffmpeg 6.1.1.
 
 - **Quench rewrites for gains that do not matter.** With the true-peak cap it re-encoded a 320k MP3
   for +0.63 dB (wanted +3.36), a WAV for +0.32 dB, an AIFF for +0.12 dB. `MIN_GAIN_DB` is 0.1. A
-  lossy generation for an inaudible change that still lands 2.5 to 8 LUFS short of the target. The
-  threshold is a product decision and is left for the owner.
+  lossy generation for an inaudible change that still lands 2.5 to 8 LUFS short of the target. **Changed in the
+  same pull request:** `MIN_GAIN_DB` is now 1.0, the skip is reported as `gain_too_small` (distinct from
+  `no_headroom`), and `force=True` still applies a smaller gain. The value is easy to change.
 - **An MP3 re-encode moves the audio in time** by the encoder delay unless the player honours the
   LAME header; one MP3 came back 0.04 s shorter. Cue points and beat grids are stored in time, so
   this matters for exactly the files whose tags are now kept. A lossless MP3 gain (rewriting each

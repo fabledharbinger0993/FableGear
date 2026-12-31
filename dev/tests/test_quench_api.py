@@ -151,3 +151,32 @@ def test_apply_gain_turns_tempfile_oserror_into_rewritefailed(tmp_path, monkeypa
     monkeypatch.setattr(quench.api, "has_room_for", lambda p: (True, 0, 0))
     with pytest.raises(quench.RewriteFailed):
         quench.apply_gain(f, 3.0)
+
+
+@needs_ffmpeg
+def test_level_leaves_a_file_alone_when_the_safe_gain_is_too_small(tmp_path):
+    """Real library files were re-encoded for +0.63 dB and +0.12 dB. Under MIN_GAIN_DB the
+    file is not touched, and the reason says so (it is not a headroom problem)."""
+    f = _tone(tmp_path, "nearly.wav", volume_db=-30.0)
+    lufs = quench.measure(f).integrated_lufs
+    before = f.read_bytes()
+
+    r = quench.level(f, target=lufs + 0.7, tolerance=0.5)
+
+    assert r.skipped and r.skip_reason == "gain_too_small" and not r.levelled
+    assert r.plan is not None and r.plan.applied_db == pytest.approx(0.7, abs=0.05)
+    assert f.read_bytes() == before
+
+
+@needs_ffmpeg
+def test_force_still_applies_a_small_gain(tmp_path):
+    f = _tone(tmp_path, "forced.wav", volume_db=-30.0)
+    lufs = quench.measure(f).integrated_lufs
+    r = quench.level(f, target=lufs + 0.7, tolerance=0.5, force=True)
+    assert r.levelled and not r.skipped
+
+
+def test_minimum_gain_is_one_db():
+    assert quench.MIN_GAIN_DB == 1.0
+    assert not quench.GainPlan(requested_db=3.36, applied_db=0.63, capped=True).worth_applying
+    assert quench.GainPlan(requested_db=3.0, applied_db=1.2, capped=True).worth_applying

@@ -12,7 +12,7 @@ before.integrated_lufs, before.true_peak_dbtp      # -11.3, -0.2
 
 result = quench.level(Path("track.mp3"), target=-8.0, tolerance=1.0)
 result.levelled                                    # True when the file on disk was replaced
-result.skip_reason                                 # "" | "in_tolerance" | "no_headroom" | "unsupported_format"
+result.skip_reason                                 # "" | "in_tolerance" | "no_headroom" | "gain_too_small" | "unsupported_format"
 ```
 
 Quench is the third of FableGear's own tools, next to Iron (tempo and key) and Anvil

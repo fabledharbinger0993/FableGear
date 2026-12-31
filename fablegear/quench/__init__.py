@@ -13,7 +13,7 @@ writes tags, Quench sets level. Forge runs all three.
 
     before = quench.measure(Path("track.mp3"))     # Loudness(-11.3 LUFS, -0.2 dBTP)
     result = quench.level(Path("track.mp3"), target=-8.0, tolerance=1.0)
-    result.levelled, result.skip_reason           # True, "" -- or False, "no_headroom"
+    result.levelled, result.skip_reason           # True, "" -- or False, "no_headroom" / "gain_too_small"
 
 No third-party loudness or DSP library sits underneath this: ffmpeg does the measurement
 and the gain, Quench does the deciding and the safe swap-into-place.
