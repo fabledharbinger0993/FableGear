@@ -576,6 +576,62 @@ def _refresh_playlist_counts(archive, cur, playlist_ids) -> None:
         archive._refresh_playlist_count(cur, playlist_id)
 
 
+# ── The last-copy guard ──────────────────────────────────────────────────────
+# A duplicate report is a picture of the library at scan time. By the time it is acted
+# on, a kept copy may have been moved, deleted or replaced. Removing "the duplicate" then
+# takes the last copy out of the library and points playlists at a file that is gone.
+
+def _on_disk(path: str) -> bool:
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+def _modified_after(path: str, when: float | None) -> bool:
+    if when is None:
+        return False
+    try:
+        return os.stat(path).st_mtime > when
+    except OSError:
+        return False
+
+
+def _why_not_safe(path: str, keeper_path: str | None, other_copies, pending: set[str],
+                  scanned_at: float | None) -> str | None:
+    """Why removing ``path`` could leave no copy in the library, or None when it is safe.
+
+    other_copies: the files this one is the kept copy for.
+    pending: every path still due to be removed in this run.
+    """
+    if not os.path.exists(path):
+        return None   # reported as "not found on disk" by the caller
+    if _modified_after(path, scanned_at):
+        return "it was changed after the scan, so it may no longer be a duplicate. Scan again."
+    if keeper_path:
+        if not _on_disk(keeper_path):
+            return f"its kept copy is no longer on disk ({keeper_path}), so this may be the only copy left."
+        try:
+            if os.path.samefile(path, keeper_path):
+                return "it and its kept copy are the same file under two paths."
+        except OSError:
+            return f"its kept copy could not be checked ({keeper_path})."
+        if _modified_after(keeper_path, scanned_at):
+            return "its kept copy was changed after the scan, so they may no longer match. Scan again."
+        return None
+    if other_copies:
+        def stays(other: str) -> bool:
+            if other in pending or not _on_disk(other) or _modified_after(other, scanned_at):
+                return False
+            try:
+                return not os.path.samefile(path, other)
+            except OSError:
+                return False
+        if not any(stays(other) for other in other_copies):
+            return "it is the kept copy and no other copy of it would be left in the library."
+    return None
+
+
 # ── Public: remove duplicates ────────────────────────────────────────────────
 
 def prune_files(
@@ -585,6 +641,7 @@ def prune_files(
     keeper_map: dict[str, str] | None = None,
     should_cancel=None,
     library_root: str | Path | None = None,
+    scanned_at: float | None = None,
 ) -> dict:
     """
     Move each duplicate file into the FableGear Duplicates folder beside the
@@ -597,6 +654,15 @@ def prune_files(
       removed. The keeper's own values always win. Without a keeper, a track
       that is in a playlist or has cues or a beat grid is protected: it is left exactly where
       it is, and nothing is removed.
+    scanned_at (optional): when the duplicate report was written (its mtime). A file,
+      or its kept copy, that was modified after that is not what the scan compared, so
+      it is left alone until the library is scanned again.
+
+    A duplicate is only ever removed while a copy of it stays in the library. Each of
+    these leaves the file exactly where it is (see _why_not_safe): its kept copy is no
+    longer on disk or is the same file under another path; or the file is the kept copy
+    and no other copy would be left. When a kept copy and its duplicates are all in the
+    list, the duplicates go and the kept copy stays.
 
     For each file, the file is moved first and the database changed second, in
     one transaction. If the database step fails the file is moved back, so a file
@@ -636,6 +702,12 @@ def prune_files(
                 "associations_rethreaded": 0, "metadata_backfilled": 0, "cancelled": False,
             }
 
+    keeper_of = keeper_map or {}
+    copies_of: dict[str, list[str]] = {}
+    for dup_path, kept_path in keeper_of.items():
+        copies_of.setdefault(kept_path, []).append(dup_path)
+    pending = set(file_paths)   # still to be removed in this run
+
     db_removed = files_moved = skipped = 0
     playlists_rethreaded = associations_rethreaded = metadata_backfilled = 0
     errors: list[str] = []
@@ -646,7 +718,14 @@ def prune_files(
             break
         src = Path(path)
         name = src.name
-        keeper_path = (keeper_map or {}).get(path)
+        keeper_path = keeper_of.get(path)
+
+        unsafe = _why_not_safe(path, keeper_path, copies_of.get(path, ()), pending, scanned_at)
+        if unsafe:
+            skipped += 1
+            pending.discard(path)   # it stays, so it can be the copy that is left for another
+            emit(f"    Skip — {name}: {unsafe} Nothing was changed.")
+            continue
 
         def _row(cur, p: str):
             return cur.execute("SELECT id FROM fg_content WHERE file_path = ?", (p,)).fetchone()
@@ -724,6 +803,7 @@ def prune_files(
             emit(f"    DB ✗  {errors[-1]}")
             continue
 
+        pending.discard(path)
         playlists_rethreaded += path_playlists
         associations_rethreaded += path_assoc
         metadata_backfilled += path_meta

@@ -6,6 +6,7 @@ beat grid, missing metadata) has been moved onto the kept track. These tests run
 against a real FableGear database, not mocks. Rekordbox's database is never involved.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -506,3 +507,115 @@ def test_the_pipeline_does_not_wait_for_rekordbox_to_close_before_removing_dupli
     source = (REPO_ROOT / "routes_tools.py").read_text()
     line = next(ln for ln in source.splitlines() if ln.strip().startswith("_WRITE_STEP_TYPES"))
     assert '"prune"' not in line
+
+
+# ── A copy always stays in the library ───────────────────────────────────────
+# The report is a picture of the library at scan time. These are the ways it goes stale.
+
+def _in_library(archive, path) -> bool:
+    return path.exists() and bool(_sql(archive, "SELECT 1 FROM fg_content WHERE file_path = ?", (str(path),)))
+
+
+def test_a_duplicate_stays_when_its_kept_copy_has_gone_from_disk(archive, library):
+    keeper, dup = library / "House" / "song.aiff", library / "Techno" / "song.mp3"
+    _track(archive, keeper)
+    dup_id = _track(archive, dup)
+    _playlist(archive, "Set", dup_id)
+    keeper.unlink()   # moved or deleted after the scan
+
+    summary = _remove(archive, library, dup, keeper)
+
+    assert summary["files_moved"] == 0 and summary["skipped"] == 1 and not summary["errors"]
+    assert _in_library(archive, dup)
+    assert _sql(archive, "SELECT content_id FROM fg_playlist_song") == [(dup_id,)]
+
+
+def test_an_empty_kept_copy_does_not_count_as_a_copy(archive, library):
+    keeper, dup = library / "House" / "song.aiff", library / "Techno" / "song.mp3"
+    _track(archive, keeper), _track(archive, dup)
+    keeper.write_bytes(b"")
+
+    assert _remove(archive, library, dup, keeper)["files_moved"] == 0
+    assert _in_library(archive, dup)
+
+
+def test_a_file_reached_by_two_paths_is_not_its_own_duplicate(archive, library):
+    real = library / "House" / "song.aiff"
+    _track(archive, real)
+    link = library / "Techno" / "song.aiff"
+    link.symlink_to(real)
+
+    # Removing the real file would leave the kept "copy" pointing at nothing.
+    assert _remove(archive, library, real, link)["files_moved"] == 0
+    assert _in_library(archive, real)
+
+
+def test_a_duplicate_changed_after_the_scan_stays(archive, library):
+    keeper, dup = library / "House" / "song.aiff", library / "Techno" / "song.mp3"
+    _track(archive, keeper), _track(archive, dup)
+    scanned_at = dup.stat().st_mtime + 10
+    os.utime(dup, (scanned_at + 60, scanned_at + 60))   # replaced by another recording
+
+    assert _remove(archive, library, dup, keeper, scanned_at=scanned_at)["files_moved"] == 0
+    assert _in_library(archive, dup)
+
+
+def test_a_duplicate_stays_when_its_kept_copy_changed_after_the_scan(archive, library):
+    keeper, dup = library / "House" / "song.aiff", library / "Techno" / "song.mp3"
+    _track(archive, keeper), _track(archive, dup)
+    scanned_at = keeper.stat().st_mtime + 10
+    os.utime(keeper, (scanned_at + 60, scanned_at + 60))
+
+    assert _remove(archive, library, dup, keeper, scanned_at=scanned_at)["files_moved"] == 0
+    assert _in_library(archive, dup)
+
+
+def test_files_untouched_since_the_scan_are_removed_as_before(archive, library):
+    keeper, dup = library / "House" / "song.aiff", library / "Techno" / "song.mp3"
+    _track(archive, keeper), _track(archive, dup)
+
+    summary = _remove(archive, library, dup, keeper, scanned_at=dup.stat().st_mtime + 10)
+
+    assert summary["files_moved"] == 1 and not dup.exists() and keeper.exists()
+
+
+@pytest.mark.parametrize("keeper_first", [True, False])
+def test_selecting_every_copy_of_a_track_still_leaves_the_kept_one(archive, library, keeper_first):
+    keeper = library / "House" / "song.aiff"
+    dups = [library / "Techno" / "song.mp3", library / "Techno" / "song copy.mp3"]
+    for path in (keeper, *dups):
+        _track(archive, path)
+    order = [keeper, *dups] if keeper_first else [*dups, keeper]
+
+    summary = pruner.prune_files(
+        [str(p) for p in order], archive=archive,
+        keeper_map={str(d): str(keeper) for d in dups}, library_root=library)
+
+    assert summary["files_moved"] == 2 and summary["skipped"] == 1
+    assert _in_library(archive, keeper) and not any(d.exists() for d in dups)
+
+
+def test_the_kept_copy_can_be_the_one_removed_while_another_copy_stays(archive, library):
+    keeper, dup = library / "House" / "song.aiff", library / "Techno" / "song.mp3"
+    _track(archive, keeper), _track(archive, dup)
+
+    summary = pruner.prune_files([str(keeper)], archive=archive,
+                                 keeper_map={str(dup): str(keeper)}, library_root=library)
+
+    assert summary["files_moved"] == 1 and not keeper.exists() and _in_library(archive, dup)
+
+
+def test_the_kept_copy_stays_when_its_other_copies_have_gone_from_disk(archive, library):
+    keeper, dup = library / "House" / "song.aiff", library / "Techno" / "song.mp3"
+    _track(archive, keeper), _track(archive, dup)
+    dup.unlink()
+
+    summary = pruner.prune_files([str(keeper)], archive=archive,
+                                 keeper_map={str(dup): str(keeper)}, library_root=library)
+
+    assert summary["files_moved"] == 0 and _in_library(archive, keeper)
+
+
+def test_both_callers_tell_the_pruner_when_the_report_was_written():
+    for source in ("cli.py", "routes_tools.py"):
+        assert "scanned_at=" in (REPO_ROOT / source).read_text(encoding="utf-8"), source

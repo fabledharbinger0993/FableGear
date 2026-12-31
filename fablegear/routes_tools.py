@@ -1232,6 +1232,10 @@ def api_run_prune():
                 report_lines.append(m)
                 log_q.put(("line", m))
 
+            try:
+                scanned_at = Path(staged_csv_path).stat().st_mtime if staged_csv_path else None
+            except OSError:
+                scanned_at = None
             summary = prune_files(
                 paths,
                 archive=_fg_archive,
@@ -1239,6 +1243,7 @@ def api_run_prune():
                 keeper_map=keeper_map,
                 should_cancel=_PRUNE_CANCEL_EVENT.is_set,
                 library_root=staged.get("library_root") or None,
+                scanned_at=scanned_at,
             )
 
             _report_file = _write_prune_report(report_lines)
