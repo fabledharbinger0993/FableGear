@@ -31,11 +31,14 @@ from pathlib import Path
 from typing import Any
 
 from anvil import containers, flac, id3, mp4, ogg, vorbis_fields
-from anvil.errors import NoTagBlock
-from anvil.safety import atomic_write, verify_fields
+from anvil.errors import NoTagBlock, SourceChanged
+from anvil.safety import atomic_write, exclusive, file_stamp, verify_fields
 from anvil.schema import SYNC_FILE_ONLY, TrackFields, db_companion
 
 log = logging.getLogger(__name__)
+
+# How many times a tag write starts over when the file changes underneath it.
+_CHANGED_RETRIES = 3
 
 # ─── Field <-> frame mapping ──────────────────────────────────────────────────
 #
@@ -363,6 +366,33 @@ def write_fields(
     written as v2.4. `version` has no meaning for FLAC/Ogg/MP4 and is ignored.
     """
     path = Path(path)
+    return _exclusively(path, lambda: _write_fields_once(path, fields, force, version, checkpoint, verify))
+
+
+def _exclusively(path: Path, attempt: Callable[[], WriteResult]) -> WriteResult:
+    """
+    Run one read-merge-write with the file held against other Anvil writers, and again
+    from the top if something else changed the file under it. Without this, two writers
+    that both read before either replaced would each drop the other's tags.
+    """
+    with exclusive(path):
+        for _ in range(_CHANGED_RETRIES):
+            try:
+                return attempt()
+            except SourceChanged:
+                log.info("%s changed during a tag write; merging again from its new contents", path.name)
+        return attempt()
+
+
+def _write_fields_once(
+    path: Path,
+    fields: TrackFields,
+    force: bool | Iterable[str],
+    version: int | None,
+    checkpoint: Callable[[Path], None] | None,
+    verify: bool,
+) -> WriteResult:
+    stamp = file_stamp(path)
     data = path.read_bytes()
     kind = containers.sniff(data)
 
@@ -380,7 +410,7 @@ def write_fields(
             return result
         new_data = writer(data, new_comments)
         verifier = (lambda: verify_fields(lambda: read_fields(path), written, path)) if verify else None
-        atomic_write(path, new_data, verify=verifier, checkpoint=checkpoint)
+        atomic_write(path, new_data, verify=verifier, checkpoint=checkpoint, expected=stamp)
         result.verified = verify
         return result
 
@@ -396,7 +426,7 @@ def write_fields(
             return result
         new_data = mp4.write_ilst(data, new_items)
         verifier = (lambda: verify_fields(lambda: read_fields(path), written, path)) if verify else None
-        atomic_write(path, new_data, verify=verifier, checkpoint=checkpoint)
+        atomic_write(path, new_data, verify=verifier, checkpoint=checkpoint, expected=stamp)
         result.verified = verify
         return result
 
@@ -448,7 +478,7 @@ def write_fields(
 
         verifier = _run_verify
 
-    atomic_write(path, new_data, verify=verifier, checkpoint=checkpoint)
+    atomic_write(path, new_data, verify=verifier, checkpoint=checkpoint, expected=stamp)
     result.verified = verify
     return result
 
@@ -460,6 +490,14 @@ def clear_fields(path: Path, names: Iterable[str], **kwargs: Any) -> WriteResult
     erasure has to be asked for by name.
     """
     path = Path(path)
+    names = list(names)
+    return _exclusively(path, lambda: _clear_fields_once(path, names, kwargs.get("checkpoint")))
+
+
+def _clear_fields_once(
+    path: Path, names: list[str], checkpoint: Callable[[Path], None] | None,
+) -> WriteResult:
+    stamp = file_stamp(path)
     data = path.read_bytes()
     kind = containers.sniff(data)
 
@@ -469,14 +507,14 @@ def clear_fields(path: Path, names: Iterable[str], **kwargs: Any) -> WriteResult
         comments = reader(data)
         for name in names:
             comments = vorbis_fields.remove_schema_field(comments, name)
-        atomic_write(path, writer(data, comments), checkpoint=kwargs.get("checkpoint"))
+        atomic_write(path, writer(data, comments), checkpoint=checkpoint, expected=stamp)
         return WriteResult(path=path, written={}, kept={}, container=kind)
 
     if kind == containers.MP4:
         items = mp4.read_ilst(data)
         for name in names:
             items = mp4.remove_schema_field(items, name)
-        atomic_write(path, mp4.write_ilst(data, items), checkpoint=kwargs.get("checkpoint"))
+        atomic_write(path, mp4.write_ilst(data, items), checkpoint=checkpoint, expected=stamp)
         return WriteResult(path=path, written={}, kept={}, container=kind)
 
     kind, tag, data = read_tag(path)
@@ -500,7 +538,7 @@ def clear_fields(path: Path, names: Iterable[str], **kwargs: Any) -> WriteResult
 
     if removed:
         new_data = containers.install_id3(data, kind, id3.serialize_tag(tag))
-        atomic_write(path, new_data, checkpoint=kwargs.get("checkpoint"))
+        atomic_write(path, new_data, checkpoint=checkpoint, expected=stamp)
 
     return WriteResult(path=path, written={}, kept={}, container=kind)
 

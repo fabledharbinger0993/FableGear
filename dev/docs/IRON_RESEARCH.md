@@ -37,7 +37,10 @@ mutagen/essentia/librosa.
 
 ---
 
-## 1. Current status (callouts dated up to 2026-10-20; body text from 2026-08-27)
+## 1. Current status (callouts dated up to 2026-12-31; body text from 2026-08-27)
+
+> **2026-12-31 (Anvil concurrent writes):** two writers on one file no longer drop each other's tags:
+> a per-file hold, a changed-source check before the rename, and a retry. See §33.
 
 > **2026-10-20 (key net, USB export, Quench → DB):** key detection is now a small tonic-equivariant net
 > fitted on 29,291 Rekordbox-analysed tracks: **61.6% -> 63.4% exact on 3,000 untouched tracks**
@@ -3220,6 +3223,35 @@ python dev/scripts/experiments/tempo_holdout.py score --run R.jsonl --earcheck E
 
 Aggregate results: `dev/docs/iron/benchmarks/2026-10-20_key_scale_and_tempo_holdout.json`. Per-track
 files stay in `~/FableGearTestbed/` (outside the repo).
+
+## 33. Anvil: two writers on one file no longer lose each other's tags (2026-12-31)
+
+**Problem (demonstrated).** Every Anvil write reads the whole file, merges, and replaces it
+(`anvil/safety.py`). Two writers that both read before either replaced each built from the same old
+bytes, and the later replace dropped the earlier writer's fields without an error. With the
+protections below switched off, `dev/tests/test_anvil_concurrent_writes.py` fails on every run:
+seven threads, or seven processes, each writing one field to one MP3, leave fewer than seven fields.
+
+**Fix: three layers, in `anvil/safety.py` and `anvil/api.py`.**
+1. `exclusive(path)`: a lock per path inside the process, plus an advisory `flock` on the file for
+   other processes (the app and a CLI run). After getting the flock it checks the inode still
+   matches the path, because the previous holder replaced the file, and takes it again if not.
+2. `atomic_write(expected=file_stamp)`: the stamp (inode, size, mtime ns) is taken before the
+   read; if the file no longer matches just before the rename, `SourceChanged` is raised and
+   nothing is replaced. This is the backstop for writers that ignore the lock (Rekordbox, the
+   mutagen fallback, a filesystem that refuses flock).
+3. `write_fields` / `clear_fields` start over from the new contents on `SourceChanged`, up to
+   three times, then let it escape.
+
+**Alternatives weighed.** Lock only: no help against a writer that is not Anvil, and flock is
+unreliable on exFAT and network volumes. Stamp check only: closes the lost update but leaves a
+narrow window between the check and the rename, and makes ordinary contention retry-heavy (with
+the lock off and the check on, the tests still fail some runs). Both together cover each other.
+
+**Not covered (inferred, not tested).** A non-Anvil writer landing in the instant between the stamp
+check and the rename; a filesystem whose mtime is coarse and whose inode numbers are synthesized
+(exFAT), where a same-size rewrite inside one mtime tick would pass the stamp. A nested
+`write_fields` on the same path from inside a checkpoint callback would deadlock; nothing does that.
 
 ## How to add to this doc
 

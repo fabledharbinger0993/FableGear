@@ -60,3 +60,11 @@ class WriteFailed(AnvilError, OSError):
     point is that a caller catching AnvilError no longer misses it.
     """
 
+
+class SourceChanged(AnvilError):
+    """
+    The file changed on disk between being read and being replaced, so the
+    replacement was built from stale bytes and was not written. The file as
+    the other writer left it is untouched. write_fields() and clear_fields()
+    retry against the new contents before letting this escape.
+    """

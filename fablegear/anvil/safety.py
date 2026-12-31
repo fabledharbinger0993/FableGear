@@ -24,14 +24,21 @@ Here it is the default for every format, not a step a caller has to remember.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shutil
 import tempfile
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from anvil.errors import AnvilError, WriteFailed, WriteVerificationFailed
+from anvil.errors import AnvilError, SourceChanged, WriteFailed, WriteVerificationFailed
+
+try:  # POSIX only; on a platform without it the in-process lock and the stamp check remain.
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
 
 log = logging.getLogger(__name__)
 
@@ -61,15 +68,93 @@ def cleanup_orphans(directory: Path) -> int:
     return removed
 
 
+FileStamp = tuple[int, int, int]
+
+
+def file_stamp(path: Path) -> FileStamp | None:
+    """
+    Identity of the bytes at `path` right now: (inode, size, mtime in ns), or None if there
+    is no file. Take it BEFORE reading the file; hand it to atomic_write(expected=...) so a
+    replacement built from those bytes is refused if anyone wrote the file in between.
+    """
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+_path_locks: dict[str, tuple[threading.Lock, int]] = {}
+_path_locks_guard = threading.Lock()
+
+
+@contextlib.contextmanager
+def exclusive(path: Path) -> Iterator[None]:
+    """
+    Hold `path` for one read-merge-write, against other Anvil writers.
+
+    A tag write reads the whole file, merges, and replaces it. Two writers that both read
+    before either replaces would each build from the same old bytes, and the second replace
+    would silently drop the first one's tags. This serializes them: a lock per path inside
+    the process, and an advisory flock on the file for other processes (the app and a CLI
+    run, say). flock is best-effort: some filesystems refuse it, and a writer that is not
+    Anvil ignores it, which is why atomic_write also checks `expected` before replacing.
+    """
+    key = os.path.realpath(path)
+    with _path_locks_guard:
+        lock, users = _path_locks.get(key, (threading.Lock(), 0))
+        _path_locks[key] = (lock, users + 1)
+    try:
+        with lock:
+            fd = _flock(path)
+            try:
+                yield
+            finally:
+                if fd is not None:
+                    os.close(fd)  # closing releases the flock
+    finally:
+        with _path_locks_guard:
+            lock, users = _path_locks[key]
+            if users <= 1:
+                del _path_locks[key]
+            else:
+                _path_locks[key] = (lock, users - 1)
+
+
+def _flock(path: Path) -> int | None:
+    """An exclusive flock on the file currently at `path`, or None where that is not possible."""
+    if fcntl is None:
+        return None
+    while True:
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            return None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            # A writer that held the lock replaced the file while we waited: our lock is on
+            # the old inode, which no longer guards anything. Take it again on the new file.
+            if os.fstat(fd).st_ino == os.stat(path).st_ino:
+                return fd
+        except OSError:
+            os.close(fd)
+            return None
+        os.close(fd)
+
+
 def atomic_write(
     path: Path,
     data: bytes,
     *,
     verify: Callable[[], None] | None = None,
     checkpoint: Callable[[Path], None] | None = None,
+    expected: FileStamp | None = None,
 ) -> None:
     """
     Replace `path` with `data`, atomically, then verify.
+
+    `expected` is the file_stamp() taken before the caller read the file. If the file no
+    longer matches it, SourceChanged is raised and nothing is replaced.
 
     `verify` is called after the rename and should raise
     WriteVerificationFailed if the file does not read back correctly.
@@ -109,6 +194,9 @@ def atomic_write(
                 shutil.copystat(path, tmp_path)
             except OSError:
                 log.debug("could not copy file metadata onto temp file")
+
+        if expected is not None and file_stamp(path) != expected:
+            raise SourceChanged(f"{path.name} changed on disk while its tags were being rewritten")
 
         os.replace(tmp_path, path)
 
