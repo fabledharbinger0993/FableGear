@@ -159,6 +159,59 @@ def test_headers_sharing_a_page_with_audio_are_refused(vorbis_file):
         write_comments(glued, [("TITLE", "x")])
 
 
+def test_chained_stream_reusing_the_serial_is_refused(vorbis_file):
+    """A second beginning-of-stream page means a second stream, even under the same serial
+    number; shifting its page numbers with the first stream's would break playback."""
+    from anvil.errors import UnsupportedFormat
+    from anvil.ogg import write_comments
+
+    data = vorbis_file.read_bytes()
+    with pytest.raises(UnsupportedFormat):
+        write_comments(data + data, [("TITLE", "x")])
+
+
+def test_second_serial_is_refused_before_packets_are_assembled(vorbis_file, opus_file):
+    """Two logical streams must come back as unsupported (so the caller can fall back), not
+    as a corrupt header from decoding packets stitched together across streams."""
+    from anvil.errors import UnsupportedFormat
+    from anvil.ogg import _serialize_page, write_comments
+
+    first = _parse_pages(vorbis_file.read_bytes())
+    other = _parse_pages(opus_file.read_bytes())
+    # Interleave a page of another stream straight after the first page, mid-headers.
+    stray = other[1]
+    mixed = [first[0], stray, *first[1:]]
+    data = b"".join(
+        _serialize_page(p.flags, p.granule, p.serial if p is not stray else first[0].serial + 1,
+                        p.seq, p.segments, p.data)
+        for p in mixed
+    )
+    with pytest.raises(UnsupportedFormat):
+        write_comments(data, [("TITLE", "x")])
+
+
+@pytest.mark.parametrize("fixture_name", ["vorbis_file", "opus_file"])
+def test_stream_with_no_audio_keeps_its_end_of_stream_mark(fixture_name, request):
+    from anvil.ogg import _FLAG_EOS, _header_page_count, _serialize_page, write_comments
+
+    pages = _parse_pages(request.getfixturevalue(fixture_name).read_bytes())
+    n = _header_page_count(pages, 3 if fixture_name == "vorbis_file" else 2)
+    headers = pages[:n]
+    data = b"".join(
+        _serialize_page(p.flags | (_FLAG_EOS if p is headers[-1] else 0), p.granule, p.serial,
+                        p.seq, p.segments, p.data)
+        for p in headers
+    )
+    out = _parse_pages(write_comments(data, [("TITLE", "x" * 100_000)]))
+    assert [bool(p.flags & _FLAG_EOS) for p in out] == [False] * (len(out) - 1) + [True]
+
+    # Without that mark on the input, none is invented.
+    plain = b"".join(
+        _serialize_page(p.flags, p.granule, p.serial, p.seq, p.segments, p.data) for p in headers
+    )
+    assert not any(p.flags & _FLAG_EOS for p in _parse_pages(write_comments(plain, [("TITLE", "x")])))
+
+
 @pytest.mark.parametrize("fixture_name", ["vorbis_file", "opus_file"])
 def test_rewrite_preserves_declared_duration(fixture_name, request):
     path = request.getfixturevalue(fixture_name)

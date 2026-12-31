@@ -37,7 +37,7 @@ mutagen/essentia/librosa.
 
 ---
 
-## 1. Current status (callouts dated up to 2026-10-20; body text from 2026-08-27)
+## 1. Current status (callouts dated up to 2026-12-31; body text from 2026-08-27)
 
 > **2026-12-31 (Anvil Ogg, tool review):** an Anvil tag write on Ogg no longer re-pages audio: header
 > pages are rebuilt, audio pages are copied as they stand. The old re-paging stamped moved pages with
@@ -3249,6 +3249,12 @@ Labels as in §27: **demonstrated**, **inferred**. Everything here was run in a 
 - Tests: exact PCM equality replaces the prefix comparison; new tests pin every audio page's flags,
   granule, segment table and body across a write that grows the comment packet to 150 KB and one that
   shrinks it again. The new tests fail on the old code (6 of 15) and pass on the new.
+
+**Review follow-up, same day.** Three edge cases from review of the change are now pinned by tests:
+a second beginning-of-stream page (a chained file that reuses the serial number) is refused like a
+second serial; that check runs before packets are assembled, so a mixed file is `UnsupportedFormat`
+and not `CorruptHeader`; and a stream with no audio pages keeps the end-of-stream mark on its last
+header page.
 
 ### 32.2 Review findings not yet acted on (all demonstrated unless marked)
 

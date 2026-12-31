@@ -341,6 +341,12 @@ def write_comments(data: bytes, comments: list[tuple[str, str]]) -> bytes:
     if not pages:
         raise CorruptHeader("Ogg file has no pages")
     serial = pages[0].serial
+    if any(page.serial != serial or page.flags & _FLAG_BOS for page in pages[1:]):
+        # Multiplexed or chained streams number their pages per stream (a chained stream may
+        # even reuse the serial number, so a second beginning-of-stream page is checked too);
+        # renumbering them as one run would corrupt the others. Checked before any packet is
+        # assembled, so a mixed file is refused as unsupported and never misread as corrupt.
+        raise UnsupportedFormat("Ogg file holds more than one logical stream; not rewriting")
 
     packets, _granules = _packets_from_pages(pages)
     if len(packets) < 2:
@@ -355,24 +361,23 @@ def write_comments(data: bytes, comments: list[tuple[str, str]]) -> bytes:
         header_count = 2  # ident (OpusHead), tags (OpusTags)
 
     n_header_pages = _header_page_count(pages, header_count)
-    if any(page.serial != serial for page in pages):
-        # Multiplexed or chained streams number their pages per stream; renumbering them as
-        # one run would corrupt the others.
-        raise UnsupportedFormat("Ogg file holds more than one logical stream; not rewriting")
 
     headers = packets[:header_count]
     headers[1] = new_packet
     # The identification packet must be alone on the stream's first page -- see _plan_pages.
     # Header pages carry granule position 0.
+    # A stream with no audio pages ends on its last header page; keep that end-of-stream mark.
+    audio_pages = pages[n_header_pages:]
+    ends_on_headers = not audio_pages and bool(pages[n_header_pages - 1].flags & _FLAG_EOS)
     new_headers, n_new = _build_pages(
-        headers, [0] * header_count, serial, frozenset({0}), ends_stream=False,
+        headers, [0] * header_count, serial, frozenset({0}), ends_stream=ends_on_headers,
     )
 
     # Audio pages are copied as they stand. Only when the header page count changed do their
     # sequence numbers (and so their CRCs) move; packets, granule positions and flags never do.
     shift = n_new - n_header_pages
     out = bytearray(new_headers)
-    for page in pages[n_header_pages:]:
+    for page in audio_pages:
         out += _serialize_page(
             page.flags, page.granule, page.serial, (page.seq + shift) & 0xFFFFFFFF,
             page.segments, page.data,
