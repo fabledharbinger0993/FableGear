@@ -8,8 +8,9 @@ in one subprocess pass, which yields integrated loudness and true peak together.
 is ffmpeg's volume filter with the recipes in quench/codecs.py, written to a temp file,
 verified with ffprobe, then swapped into place with a .bak safety net.
 
-Quench never touches a tag directly (-map_metadata 0 carries them across the rewrite) and
-never listens for tempo or key: those are Anvil's and Iron's jobs.
+Quench never edits a tag and never listens for tempo or key: those are Anvil's and Iron's
+jobs. ffmpeg writes the audio only; the original's tags and other non-audio bytes are carried
+onto it unchanged by anvil/carry.py, because ffmpeg's own carry-over loses frames.
 """
 
 from __future__ import annotations
@@ -23,9 +24,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from anvil.carry import carry_metadata
+from anvil.errors import AnvilError
 from quench.codecs import NORMALISABLE_SUFFIXES, codec_args, has_room_for
 from quench.errors import MeasureFailed, NotEnoughSpace, RewriteFailed, UnsupportedFormat
-from quench.schema import GainPlan, Loudness, QuenchResult
+from quench.schema import FORCED_MIN_GAIN_DB, MIN_GAIN_DB, GainPlan, Loudness, QuenchResult
 
 log = logging.getLogger(__name__)
 
@@ -147,6 +150,33 @@ def _verify_output(tmp_path: Path) -> None:
         raise RewriteFailed(f"ffmpeg output for {tmp_path.name} has no audio (duration {seconds})")
 
 
+def _stamp(path: Path) -> tuple[int, int, int]:
+    """Identity of the file's current contents: inode, size, modification time."""
+    st = path.stat()
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def _carry_metadata_onto(original: Path, rewritten: Path) -> None:
+    """
+    Replace whatever tags ffmpeg wrote into *rewritten* with *original*'s own, byte for byte.
+
+    ffmpeg rebuilds tags from the fields it has names for, so its output loses the rest:
+    the whole ID3 chunk on WAV, Serato cue and beat-grid frames on MP3 and AIFF. See
+    anvil/carry.py. If the carry-over cannot be done the rewrite fails and the original
+    stays; a levelled file with fewer tags is never an acceptable result. The one thing
+    left behind on purpose is a stored loudness measurement (ReplayGain and its relatives):
+    it describes the audio before this gain, and a player would apply it a second time.
+    """
+    try:
+        carried = carry_metadata(original.read_bytes(), rewritten.read_bytes(), drop_loudness=True)
+        with open(rewritten, "wb") as handle:
+            handle.write(carried)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except (AnvilError, OSError) as e:
+        raise RewriteFailed(f"could not carry tags over to the levelled {original.name}: {e}") from e
+
+
 def apply_gain(path: Path, gain_db: float) -> None:
     """
     Apply *gain_db* to *path* in place, keeping container, bit depth, tags and cover art.
@@ -177,13 +207,16 @@ def apply_gain(path: Path, gain_db: float) -> None:
     original_moved = False
 
     try:
+        source = _stamp(path)
         cmd = [
             _FFMPEG, "-y", "-i", str(path),
             "-af", f"volume={gain_db:.4f}dB",
+            # Audio only. Tags and cover art are not ffmpeg's to carry: it would rebuild them
+            # from the fields it knows and drop the rest, and it refuses the whole file over
+            # a cover image it cannot parse. _carry_metadata_onto puts the original's back.
+            "-map", "0:a:0",
+            "-map_metadata", "-1",
             *args,
-            "-c:v", "copy",  # keep cover art as-is; ffmpeg would re-encode it (h264 for MP4)
-            "-map_metadata", "0",
-            "-id3v2_version", "3",
             str(tmp_path),
         ]
         try:
@@ -193,6 +226,12 @@ def apply_gain(path: Path, gain_db: float) -> None:
         if result.returncode != 0:
             raise RewriteFailed(f"ffmpeg failed for {path.name}:\n{result.stderr[-500:]}")
         _verify_output(tmp_path)
+        _carry_metadata_onto(path, tmp_path)
+        _verify_output(tmp_path)
+        if _stamp(path) != source:
+            # Something else rewrote the file while ffmpeg was reading it (a tag write, a
+            # sync). The levelled copy is audio from one version and tags from another.
+            raise RewriteFailed(f"{path.name} changed while it was being levelled; left as it is")
 
         shutil.move(str(path), str(bak))
         original_moved = True
@@ -228,7 +267,8 @@ def level(
 
     Skips, with a reason rather than an error, when the container is one Quench will not
     rewrite, when the file is already within *tolerance* of the target (unless *force*),
-    or when the true-peak *ceiling* leaves no headroom for the boost. A measurement or
+    when the true-peak *ceiling* leaves no headroom for the boost, or when the gain that is
+    safe to apply is under MIN_GAIN_DB (unless *force*): too small to be worth a rewrite. A measurement or
     rewrite failure lands in `result.error`; this function does not raise for one file,
     so a batch keeps going.
     """
@@ -248,8 +288,13 @@ def level(
         return result
 
     result.plan = plan_gain(result.before, target, ceiling)
-    if not result.plan.worth_applying:
-        result.skipped, result.skip_reason = True, "no_headroom"
+    floor = FORCED_MIN_GAIN_DB if force else MIN_GAIN_DB
+    if abs(result.plan.applied_db) < floor:
+        # Nothing safe to apply at all, or a change too small to be worth a rewrite.
+        # "no_headroom" only when the true-peak cap is what took the boost away.
+        no_headroom = result.plan.capped and abs(result.plan.applied_db) < FORCED_MIN_GAIN_DB
+        reason = "no_headroom" if no_headroom else "gain_too_small"
+        result.skipped, result.skip_reason = True, reason
         return result
 
     try:

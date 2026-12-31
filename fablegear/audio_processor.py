@@ -985,6 +985,13 @@ def process_file(
                 q.before.true_peak_dbtp if q.before.true_peak_dbtp is not None else float("nan"),
                 TRUE_PEAK_CEILING_DBTP,
             )
+        elif q.skip_reason == "gain_too_small" and q.before and q.plan:
+            log.info(
+                "Loudness unchanged for %s: at %.1f LUFS the gain that is safe to apply is only "
+                "%+.2f dB (it wanted %+.1f), under the %.1f dB that makes a rewrite worthwhile.",
+                path.name, q.before.integrated_lufs, q.plan.applied_db, q.plan.requested_db,
+                quench.MIN_GAIN_DB,
+            )
         elif q.error:
             if q.before is None:
                 result.errors.append("loudness measurement failed")

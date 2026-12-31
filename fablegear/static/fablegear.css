@@ -8302,9 +8302,300 @@ body:has(#fb-panel.fb-open).fg-space-chop #chop-readout {
   box-shadow: 0 0 6px rgba(var(--pink-rgb), 0.15);
 }
 
-/* Push Record Room track list up when deck is visible */
+/* Push Record Room track list up when deck is visible. deck.js measures the
+   panel and publishes its height, since it varies with the window width. */
 body.deck-open #library-editor-overlay {
-  bottom: calc(var(--scan-bar-h) + 200px);
+  bottom: calc(var(--scan-bar-h) + var(--deck-panel-h, 330px));
+}
+
+/* ── Live decks: panel layout (stacked waveforms over deck | mixer | deck) ── */
+.deck-panel.deck-active {
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  max-height: calc(100vh - var(--scan-bar-h) - 120px);
+  overflow-y: auto;
+}
+.deck-row {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  min-width: 0;
+}
+.deck-half { padding: 8px; gap: 6px; }
+.deck-platter-ring { width: 72px; height: 72px; }
+.deck-vinyl { width: 62px; height: 62px; }
+
+/* ── Stacked scrolling waveforms ───────────────────────────────────────── */
+.deck-stack {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+.deck-stack-waves {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.deck-zoom {
+  position: relative;
+  height: 56px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.deck-zoom.deck-zoom-dragging { cursor: grabbing; }
+.deck-zoom canvas { width: 100%; height: 100%; display: block; }
+.deck-zoom-a { border-color: rgba(var(--accent-rgb), 0.28); }
+.deck-zoom-b { border-color: rgba(var(--pink-rgb), 0.28); }
+.deck-zoom-tag {
+  position: absolute;
+  left: 4px;
+  bottom: 3px;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 800;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(7, 9, 14, 0.8) !important;
+  pointer-events: none;
+}
+.deck-stack-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 24px;
+  flex-shrink: 0;
+}
+.deck-stack-tools .deck-close-btn,
+.deck-stack-tools .deck-mini-btn { width: 100%; flex: 1; padding: 0; }
+
+/* Phase meter: Deck B's beats against Deck A's. */
+.deck-phase {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.deck-phase-mid {
+  position: absolute;
+  left: 50%;
+  top: -1px;
+  bottom: -1px;
+  width: 1px;
+  background: var(--text-dim);
+}
+.deck-phase-dot {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 14px;
+  margin-left: -7px;
+  border-radius: 3px;
+  background: var(--caution);
+}
+.deck-phase.deck-phase-locked .deck-phase-dot { background: var(--safe); box-shadow: 0 0 6px rgba(var(--safe-rgb), 0.7); }
+.deck-phase.deck-phase-off .deck-phase-dot { display: none; }
+
+/* ── Deck controls added for the live decks ────────────────────────────── */
+.deck-wave-wrap { touch-action: none; -webkit-user-select: none; user-select: none; }
+.deck-wave-canvas { height: 30px; }
+.deck-transport { align-items: center; flex-wrap: wrap; }
+.deck-transport-gap { flex: 1; }
+.deck-btn-bend { padding: 4px 8px; }
+.deck-btn-sync { letter-spacing: 0.8px; }
+.deck-btn-cue { color: var(--warn); }
+.deck-btn:focus-visible,
+.deck-mini-btn:focus-visible,
+.deck-loop-btn:focus-visible,
+.deck-hotcue-pad:focus-visible,
+.deck-keylock-btn:focus-visible,
+.deck-pitch-step:focus-visible,
+.deck-close-btn:focus-visible,
+.mx-knob:focus-visible,
+.mx-fader:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.deck-mini-btn {
+  font-family: var(--mono);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  border: 1px solid var(--border-hi);
+  background: var(--surface-hi);
+  color: var(--text-muted);
+  border-radius: 3px;
+  padding: 1px 5px;
+  cursor: pointer;
+  transition: border-color .12s, color .12s;
+}
+.deck-mini-btn:hover { border-color: var(--accent); color: var(--text); }
+.deck-ctrl-header { gap: 5px; }
+.deck-ctrl-header .deck-ctrl-label { margin-right: auto; }
+.deck-ctrl-group-tempo { flex: 1.6; }
+.deck-ctrl-group-grid { flex: 1.5; }
+.deck-bpm-row, .deck-pitch-row { margin-bottom: 0; gap: 5px; }
+.deck-bpm-row .deck-range, .deck-pitch-row .deck-range { flex: 1; min-width: 40px; }
+.deck-bpm-input { width: 64px; }
+.deck-keylock-btn { font-size: 8px; padding: 1px 5px; }
+.deck-semitone-val { flex: 0 0 auto; }
+.deck-ctrl-group-grid .deck-loop-btn { padding: 0; min-width: 0; }
+.deck-ctrl-header .deck-meta-tag { gap: 4px; }
+
+/* ── Mixer ─────────────────────────────────────────────────────────────── */
+.deck-mixer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  -webkit-app-region: no-drag;
+}
+.mx-top { display: flex; gap: 8px; flex: 1; align-items: stretch; }
+.mx-channel { display: flex; gap: 6px; align-items: stretch; }
+.mx-channel-b { flex-direction: row-reverse; }
+.mx-knobs { display: grid; grid-template-columns: 1fr; gap: 3px; align-content: space-between; }
+.mx-ctl {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.6px;
+  color: var(--text-dim);
+}
+.mx-knob {
+  --mx-rot: 0deg;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  position: relative;
+  cursor: ns-resize;
+  touch-action: none;
+  background: radial-gradient(circle at 35% 30%, var(--surface-hi), var(--bg));
+  border: 1px solid var(--border-hi);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+.mx-knob-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 11px;
+  margin: -11px 0 0 -1px;
+  border-radius: 1px;
+  background: var(--text);
+  transform-origin: 50% 100%;
+  transform: rotate(var(--mx-rot));
+  pointer-events: none;
+}
+.mx-channel-a .mx-knob:not(.mx-at-default) { border-color: var(--accent); }
+.mx-channel-b .mx-knob:not(.mx-at-default) { border-color: var(--pink); }
+.mx-strip { display: flex; gap: 4px; align-items: stretch; }
+.mx-fader {
+  --mx-t: 1;
+  position: relative;
+  touch-action: none;
+  cursor: pointer;
+}
+.mx-fader[data-orient="v"] { width: 22px; min-height: 120px; }
+.mx-fader[data-orient="h"] { height: 20px; flex: 1; }
+.mx-fader-slot {
+  position: absolute;
+  background: var(--bg);
+  border: 1px solid var(--border-hi);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.mx-fader[data-orient="v"] .mx-fader-slot { left: 50%; top: 0; bottom: 0; width: 4px; margin-left: -2px; }
+.mx-fader[data-orient="h"] .mx-fader-slot { top: 50%; left: 0; right: 0; height: 4px; margin-top: -2px; }
+.mx-fader-cap {
+  position: absolute;
+  border-radius: 2px;
+  background: linear-gradient(var(--text-muted), var(--border-hi));
+  border: 1px solid var(--bg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+.mx-fader[data-orient="v"] .mx-fader-cap {
+  left: 1px; right: 1px; height: 12px;
+  bottom: calc(var(--mx-t) * (100% - 12px));
+}
+.mx-fader[data-orient="h"] .mx-fader-cap {
+  top: 1px; bottom: 1px; width: 14px;
+  left: calc(var(--mx-t) * (100% - 14px));
+}
+.mx-fader-cap::after {
+  content: '';
+  position: absolute;
+  background: var(--bg);
+}
+.mx-fader[data-orient="v"] .mx-fader-cap::after { left: 2px; right: 2px; top: 50%; height: 1px; }
+.mx-fader[data-orient="h"] .mx-fader-cap::after { top: 2px; bottom: 2px; left: 50%; width: 1px; }
+.mx-meter {
+  --mx-level: 0;
+  width: 5px;
+  position: relative;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.mx-meter i {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: calc(var(--mx-level) * 100%);
+  background: linear-gradient(to top, var(--safe) 0%, var(--safe) 70%, var(--warn) 88%, var(--danger) 100%);
+  background-size: 100% 200px;
+  background-position: bottom;
+}
+.mx-meter.mx-meter-clip { border-color: var(--danger); }
+.mx-master {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+}
+.mx-meter-master { flex: 1; width: 7px; min-height: 40px; }
+.mx-xfade { display: flex; align-items: center; gap: 6px; }
+
+/* Narrower windows: drop the platters and let control groups wrap, so the
+   decks keep their waveforms and the mixer stays between them. */
+.deck-ctrl-row { flex-wrap: wrap; }
+.deck-ctrl-group { flex-basis: 120px; }
+.deck-ctrl-group-tempo { flex-basis: 250px; }
+.deck-ctrl-group-grid { flex-basis: 210px; }
+@media (max-width: 1320px) {
+  .deck-platter-col { display: none; }
+}
+/* Very narrow: the mixer moves below the decks, laid on its side. */
+@media (max-width: 940px) {
+  .deck-row { flex-wrap: wrap; }
+  .deck-half { flex: 1 1 calc(50% - 5px); }
+  .deck-mixer { order: 3; flex: 1 1 100%; flex-direction: row; align-items: center; }
+  .mx-top { flex: 0 0 auto; }
+  .mx-xfade { flex: 1; }
+  .mx-fader[data-orient="v"] { min-height: 84px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deck-vinyl.deck-spin { animation: none; }
 }
 
 /* ── MCP panel (AI Agent Access) ───────────────────────────────────────────
