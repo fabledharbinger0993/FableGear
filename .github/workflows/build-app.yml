@@ -36,6 +36,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r fablegear/requirements.txt -r dev/requirements-build.txt
 
+      # ffmpeg, ffprobe and fpcalc are compiled from source; rebuilt only when the script changes.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/tools
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('dev/packaging/build_tools.sh') }}
+
       - name: Build FableGear.app
         run: PYTHON=python bash dev/packaging/build_app.sh
 

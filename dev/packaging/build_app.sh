@@ -3,6 +3,9 @@
 # PyInstaller. Unlike build_release.sh, this packages the working tree, not committed HEAD.
 #
 # Usage:  bash dev/packaging/build_app.sh        -> dist/FableGear.app
+#
+# The app carries its own ffmpeg, ffprobe and fpcalc. They are built by build_tools.sh into
+# build/tools/ the first time, and again whenever that script changes.
 # Needs:  pip install -r fablegear/requirements.txt -r dev/requirements-build.txt
 #         in the Python named by $PYTHON (default: python3).
 
@@ -17,12 +20,20 @@ TAG="$(git -C "$REPO" tag --merged HEAD --sort=-v:refname 2>/dev/null \
 TAG="${TAG:-v0.0.0}"
 COMMIT="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
+TOOLS="$REPO/build/tools"
+TOOLS_STAMP="$(cksum < "$REPO/dev/packaging/build_tools.sh")"
+if [ "$(cat "$TOOLS/.stamp" 2>/dev/null)" != "$TOOLS_STAMP" ]; then
+  bash "$REPO/dev/packaging/build_tools.sh" "$TOOLS"
+  echo "$TOOLS_STAMP" > "$TOOLS/.stamp"
+fi
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 echo "${TAG}+g${COMMIT}" > "$WORK/VERSION"
 
 echo "Building FableGear.app  version $TAG  (commit $COMMIT)"
 FABLEGEAR_BUILD_VERSION="${TAG#v}" FABLEGEAR_VERSION_FILE="$WORK/VERSION" \
+FABLEGEAR_TOOLS_DIR="$TOOLS" \
   "$PYTHON" -m PyInstaller --noconfirm --clean \
     --distpath "$WORK/dist" --workpath "$WORK/build" \
     "$REPO/dev/packaging/FableGear.spec"

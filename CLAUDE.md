@@ -7,7 +7,8 @@
 - **`dev/`** is everything else: `dev/tests/` (run `python -m pytest dev/tests`),
   `dev/docs/` (research logs, audits, design notes), `dev/scripts/` (benchmarks and
   experiments), `dev/icon-source/` (icon build inputs), `dev/packaging/` (the self-contained
-  `FableGear.app` build: `build_app.sh`, PyInstaller spec, smoke test; needs
+  `FableGear.app` build: `build_app.sh`, PyInstaller spec, smoke test, and `build_tools.sh`,
+  which compiles the LGPL-only ffmpeg, ffprobe and fpcalc the app carries; needs
   `dev/requirements-build.txt`), `dev/legacy/` (retired install paths), and
   `dev/requirements-dev.txt`.
 - The repo root holds only tool config, `build_release.sh`, and a `launch.sh` shim for
