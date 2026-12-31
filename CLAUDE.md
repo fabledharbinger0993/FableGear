@@ -6,8 +6,10 @@
   (`build_release.sh` packages `git archive HEAD:fablegear`). Every runtime file goes here.
 - **`dev/`** is everything else: `dev/tests/` (run `python -m pytest dev/tests`),
   `dev/docs/` (research logs, audits, design notes), `dev/scripts/` (benchmarks and
-  experiments), `dev/icon-source/` (icon build inputs), `dev/legacy/` (retired install
-  paths), and `dev/requirements-dev.txt`.
+  experiments), `dev/icon-source/` (icon build inputs), `dev/packaging/` (the self-contained
+  `FableGear.app` build: `build_app.sh`, PyInstaller spec, smoke test; needs
+  `dev/requirements-build.txt`), `dev/legacy/` (retired install paths), and
+  `dev/requirements-dev.txt`.
 - The repo root holds only tool config, `build_release.sh`, and a `launch.sh` shim for
   launchers created before the move. `dev/tests/test_payload_boundary.py` enforces all of this.
 - In a source checkout the venv, `.fablegear_ready` and `fablegear.log` stay at the repo

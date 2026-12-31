@@ -817,6 +817,17 @@ def _release_info() -> dict:
             "source": "env",
         }
 
+    if getattr(sys, "frozen", False):
+        # Self-contained app: the build stamps VERSION into the bundle. Never run git here --
+        # without the Command Line Tools it pops up Apple's developer-tools installer.
+        try:
+            bundled = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").split()[0]
+        except (OSError, IndexError):
+            return {"exists": False, "label": "Version: unknown", "tag": None,
+                    "commit": None, "source": "none"}
+        return {"exists": True, "label": f"Version: {bundled}", "tag": bundled,
+                "commit": None, "source": "bundle"}
+
     try:
         commit = subprocess.check_output(
             ["git", "rev-parse", "--short", "HEAD"],

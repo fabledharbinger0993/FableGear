@@ -27,6 +27,7 @@ import json
 import logging
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -56,6 +57,10 @@ _status: dict = {
 }
 
 
+# A self-contained FableGear.app never runs git: on a Mac without the Command Line Tools,
+# /usr/bin/git is a shim that pops up Apple's developer-tools installer.
+_BUNDLED = bool(getattr(sys, "frozen", False))
+
 # ── Core check ────────────────────────────────────────────────────────────────
 
 def check_now() -> dict:
@@ -65,12 +70,17 @@ def check_now() -> dict:
     """
     log.info("update_checker: checking for FableGear updates …")
 
-    # 1. Update local git knowledge
-    script_dir = Path(__file__).parent
-    subprocess.run(["git", "fetch", "--tags"], cwd=script_dir, capture_output=True)
-
-    # 2. Get local version once
+    # 1. Local version. Only a git checkout has tags worth refreshing: an installed copy or a
+    #    bundled app must not run git at all, and a missing or hung git must not kill the check.
     current_version, is_git = _local_version()
+    if is_git:
+        try:
+            subprocess.run(["git", "fetch", "--tags"], cwd=Path(__file__).parent,
+                           capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        else:
+            current_version, is_git = _local_version()
 
     try:
         # 3. Fetch remote info
@@ -178,6 +188,8 @@ def _local_version() -> tuple[str | None, bool]:
     For installer-app / ZIP installs (no git): the stamped VERSION file, else None; is_git False.
     """
     script_dir = Path(__file__).parent
+    if _BUNDLED:
+        return _installed_version_file(script_dir), False
 
     # Is this a git repo at all?
     try:

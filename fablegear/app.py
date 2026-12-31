@@ -317,7 +317,12 @@ from brew_updater import (
     start_background_checker as _start_brew_checker,
 )
 
-_start_brew_checker()
+# A self-contained FableGear.app installs, upgrades and downloads nothing: it never calls
+# Homebrew, pip or git, and it is updated by replacing the app.
+_BUNDLED_APP = bool(getattr(sys, "frozen", False))
+
+if not _BUNDLED_APP:
+    _start_brew_checker()
 
 from snapshot_scheduler import start_background_scheduler as _start_snapshot_scheduler
 
@@ -915,6 +920,8 @@ def api_brew_status():
 @app.route("/api/brew/check", methods=["POST"])
 def api_brew_check():
     """Trigger an immediate brew-outdated check and return the result."""
+    if _BUNDLED_APP:
+        return jsonify(_brew_get_status())
     status = _brew_check_now()
     return jsonify(status)
 
@@ -922,6 +929,8 @@ def api_brew_check():
 @app.route("/api/run/brew-upgrade")
 def api_brew_upgrade():
     """SSE stream of ``brew upgrade <packages>`` for known-outdated packages."""
+    if _BUNDLED_APP:
+        return jsonify({"error": "This build of FableGear does not install or upgrade software."}), 400
     outdated = _brew_get_status().get("outdated", [])
     names = [p["name"] for p in outdated if p.get("name")]
     if not names:
@@ -1579,6 +1588,14 @@ def api_onboarding_install_app():
     data = request.get_json(silent=True) or {}
     add_to_dock = bool(data.get("dock", True))
     force = bool(data.get("force", False))
+
+    if _BUNDLED_APP:
+        # The running app is the app: there is no launcher to build (and no launch.sh to point
+        # one at). sys.executable is <bundle>/Contents/MacOS/FableGear.
+        bundle = Path(sys.executable).resolve().parents[2]
+        if add_to_dock:
+            _pin_to_dock(str(bundle))
+        return jsonify({"ok": True, "path": str(bundle), "existed": True, "rebuilt": False})
 
     install_dir = Path.home() / "Applications"
     app_path = install_dir / "FableGear.app"

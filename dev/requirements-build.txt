@@ -1,0 +1,4 @@
+# Build-only dependency for dev/packaging/build_app.sh. Never shipped as a runtime import:
+# PyInstaller is GPL-2.0 with an exception that lets its bootloader be distributed inside
+# apps under any licence.
+pyinstaller>=6.10,<7
