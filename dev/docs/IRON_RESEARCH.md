@@ -37,7 +37,12 @@ mutagen/essentia/librosa.
 
 ---
 
-## 1. Current status (callouts dated up to 2026-10-20; body text from 2026-08-27)
+## 1. Current status (callouts dated up to 2026-12-31; body text from 2026-08-27)
+
+> **2026-12-31 (Quench keeps tags; real-library run):** Quench lost tags on 5 of 5 real files it
+> rewrote (the whole ID3 chunk on WAV, Serato cue and grid frames on MP3/AIFF). It now has ffmpeg write
+> audio only and carries the original's metadata over byte for byte (`anvil/carry.py`). The same run
+> put Iron's tempo at 11 of 11 on house/techno and 0 of 6 on drum and bass against Rekordbox. See §34.
 
 > **2026-10-20 (key net, USB export, Quench → DB):** key detection is now a small tonic-equivariant net
 > fitted on 29,291 Rekordbox-analysed tracks: **61.6% -> 63.4% exact on 3,000 untouched tracks**
@@ -3220,6 +3225,71 @@ python dev/scripts/experiments/tempo_holdout.py score --run R.jsonl --earcheck E
 
 Aggregate results: `dev/docs/iron/benchmarks/2026-10-20_key_scale_and_tempo_holdout.json`. Per-track
 files stay in `~/FableGearTestbed/` (outside the repo).
+
+## 34. Quench: a levelled file keeps its tags; first run of all four tools on real library files (2026-12-31)
+
+Sections 32 and 33 are in two other open pull requests of the same day (Anvil Ogg paging, Anvil
+concurrent writes); the number here leaves room for them.
+
+### 34.1 What was run
+
+24 tracks copied from the owner's library (55,258 files: 47k MP3, 6.4k AIFF, 1.2k DRM m4p, 237 WAV,
+96 m4a, 70 WMA, 33 FLAC) into a scratch folder on his Mac, ffmpeg 9.0.2. Every tool ran on copies;
+all 24 originals matched their sha256 afterwards. Rekordbox values came from a copy of his
+master.db, matched by relative path (18 of the 24 were analysed there).
+
+### 34.2 Quench lost tags on every file it rewrote (demonstrated, 5 of 5) -- fixed here
+
+- WAV: the whole ID3 chunk gone. `-write_id3v2` is an AIFF muxer option; on WAV it does nothing.
+- MP3: all Serato GEOB frames (cues, beat grid, overview), UFID and COMM gone; ID3v2.4 came back as
+  v2.3; multi-value TXXX cut to the first value.
+- AIFF: Serato GEOB, WPUB, WOAF, TDRL gone. FLAC: `comment` renamed `description`, seek table gone.
+- Cause: ffmpeg parses tags into a key/value dictionary and writes a new tag from it. No flag
+  changes that, so the fix does not ask ffmpeg to carry tags at all.
+
+**Fix.** `anvil/carry.py::carry_metadata(original, rewritten)` takes the audio from ffmpeg's output
+and every other byte from the original: the ID3v2 block and ID3v1 trailer on MP3; every chunk but
+the format and sample chunks on WAV/AIFF (ID3, bext, cue, LIST, MARK, unknown chunks, original
+order); every metadata block but STREAMINFO, the seek table and padding on FLAC. `quench.apply_gain`
+now maps audio only (`-map 0:a:0 -map_metadata -1`), carries the metadata onto the temp file,
+verifies it again with ffprobe, and only then swaps. A carry-over that fails raises `RewriteFailed`
+and the original stays.
+
+Alternative rejected: tuning ffmpeg flags (`-id3v2_version 4`, a WAV-specific option). It cannot
+keep frames ffmpeg has no name for, and it would have to be re-proven on every ffmpeg release.
+
+Side effect found by the new tests: with `-c:v copy`, a cover image ffmpeg could not parse made the
+whole rewrite fail ("dimensions not set"). ffmpeg no longer sees the cover, so that file now levels.
+
+Tests: `dev/tests/test_quench_keeps_tags.py` builds MP3, WAV, AIFF and FLAC with the frames above and
+asserts the non-audio bytes are identical after a rewrite, the gain was applied, and lossless files
+keep their sample count. 6 of its 8 tests fail on the old `apply_gain`.
+
+Not carried: a FLAC seek table (it indexes the old frames; ffmpeg does not write one). Not tested on
+ffmpeg 9.x in this change; the Linux run was ffmpeg 6.1.1.
+
+### 34.3 Found on the same run, not fixed here (all demonstrated on those 24 tracks)
+
+- **Quench rewrites for gains that do not matter.** With the true-peak cap it re-encoded a 320k MP3
+  for +0.63 dB (wanted +3.36), a WAV for +0.32 dB, an AIFF for +0.12 dB. `MIN_GAIN_DB` is 0.1. A
+  lossy generation for an inaudible change that still lands 2.5 to 8 LUFS short of the target. The
+  threshold is a product decision and is left for the owner.
+- **An MP3 re-encode moves the audio in time** by the encoder delay unless the player honours the
+  LAME header; one MP3 came back 0.04 s shorter. Cue points and beat grids are stored in time, so
+  this matters for exactly the files whose tags are now kept. A lossless MP3 gain (rewriting each
+  frame's global_gain field, 1.5 dB steps, no re-encode) would avoid it. Not built; speculative
+  until measured.
+- **Iron tempo vs Rekordbox:** right on 11 of 11 house and techno tracks; wrong on 6 of 6 drum and
+  bass (four at two-thirds, 114.9-116.8 against 171.7-175.2; two at half, 87.6) and doubled on one
+  1920s jazz track (155.4 vs 77.9, confidence 0.04). These are the 2:3 and half-time errors of §2 and
+  §3, still present on this library's drum and bass; no new cause shown. On 6 house tracks Iron read X.05 where Rekordbox read X.00.
+- **Iron key vs Rekordbox:** exact 10 of 18, a fifth away 2, different 6. Meter read 3/4 on two 4/4
+  tracks.
+- **Anvil:** agreed with mutagen on 23 of 23 readable files; after a write the decoded audio was
+  bit-identical on 20 of 20 decodable files and every existing frame, chunk and cover was kept. It
+  keeps the file's old modified time, and it writes tags into files that cannot be decoded (DRM
+  m4p, an encrypted AIFF) without checking.
+- **Forge `process_file`** leaves no checkpoint or backup of its own; that lives in the batch runner.
 
 ## How to add to this doc
 

@@ -8,8 +8,9 @@ in one subprocess pass, which yields integrated loudness and true peak together.
 is ffmpeg's volume filter with the recipes in quench/codecs.py, written to a temp file,
 verified with ffprobe, then swapped into place with a .bak safety net.
 
-Quench never touches a tag directly (-map_metadata 0 carries them across the rewrite) and
-never listens for tempo or key: those are Anvil's and Iron's jobs.
+Quench never edits a tag and never listens for tempo or key: those are Anvil's and Iron's
+jobs. ffmpeg writes the audio only; the original's tags and other non-audio bytes are carried
+onto it unchanged by anvil/carry.py, because ffmpeg's own carry-over loses frames.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from anvil.carry import carry_metadata
+from anvil.errors import AnvilError
 from quench.codecs import NORMALISABLE_SUFFIXES, codec_args, has_room_for
 from quench.errors import MeasureFailed, NotEnoughSpace, RewriteFailed, UnsupportedFormat
 from quench.schema import GainPlan, Loudness, QuenchResult
@@ -147,6 +150,25 @@ def _verify_output(tmp_path: Path) -> None:
         raise RewriteFailed(f"ffmpeg output for {tmp_path.name} has no audio (duration {seconds})")
 
 
+def _carry_metadata_onto(original: Path, rewritten: Path) -> None:
+    """
+    Replace whatever tags ffmpeg wrote into *rewritten* with *original*'s own, byte for byte.
+
+    ffmpeg rebuilds tags from the fields it has names for, so its output loses the rest:
+    the whole ID3 chunk on WAV, Serato cue and beat-grid frames on MP3 and AIFF. See
+    anvil/carry.py. If the carry-over cannot be done the rewrite fails and the original
+    stays; a levelled file with fewer tags is never an acceptable result.
+    """
+    try:
+        carried = carry_metadata(original.read_bytes(), rewritten.read_bytes())
+        with open(rewritten, "wb") as handle:
+            handle.write(carried)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except (AnvilError, OSError) as e:
+        raise RewriteFailed(f"could not carry tags over to the levelled {original.name}: {e}") from e
+
+
 def apply_gain(path: Path, gain_db: float) -> None:
     """
     Apply *gain_db* to *path* in place, keeping container, bit depth, tags and cover art.
@@ -180,10 +202,12 @@ def apply_gain(path: Path, gain_db: float) -> None:
         cmd = [
             _FFMPEG, "-y", "-i", str(path),
             "-af", f"volume={gain_db:.4f}dB",
+            # Audio only. Tags and cover art are not ffmpeg's to carry: it would rebuild them
+            # from the fields it knows and drop the rest, and it refuses the whole file over
+            # a cover image it cannot parse. _carry_metadata_onto puts the original's back.
+            "-map", "0:a:0",
+            "-map_metadata", "-1",
             *args,
-            "-c:v", "copy",  # keep cover art as-is; ffmpeg would re-encode it (h264 for MP4)
-            "-map_metadata", "0",
-            "-id3v2_version", "3",
             str(tmp_path),
         ]
         try:
@@ -192,6 +216,8 @@ def apply_gain(path: Path, gain_db: float) -> None:
             raise RewriteFailed(f"ffmpeg could not run for {path.name}: {e}") from e
         if result.returncode != 0:
             raise RewriteFailed(f"ffmpeg failed for {path.name}:\n{result.stderr[-500:]}")
+        _verify_output(tmp_path)
+        _carry_metadata_onto(path, tmp_path)
         _verify_output(tmp_path)
 
         shutil.move(str(path), str(bak))

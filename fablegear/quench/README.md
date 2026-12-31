@@ -29,9 +29,12 @@ Quench sets the level.
   inverted into a cut; with no headroom the plan is 0 dB and nothing is rewritten.
 - **Apply**: `apply_gain` runs ffmpeg's `volume` filter with the recipes in
   `quench/codecs.py`: MP3 stays MP3 at 320k, WAV and AIFF keep their bit depth (AIFF is
-  written big-endian so every player reads it), FLAC keeps its bit depth. Tags and cover
-  art come across with `-map_metadata 0` and `-c:v copy`. The output is verified with
-  ffprobe, then swapped in: original to `.bak`, new file into place, `.bak` deleted, with
+  written big-endian so every player reads it), FLAC keeps its bit depth. ffmpeg handles the
+  audio only: it rebuilds tags from the fields it has names for, which on real files drops
+  the ID3 chunk of a WAV and Serato's cue and beat-grid frames on MP3 and AIFF. So the
+  original's tags, cover art and other non-audio chunks are carried onto the new audio byte
+  for byte by `anvil/carry.py`, and a rewrite whose tags cannot be carried fails and leaves
+  the original. The output is verified with ffprobe, then swapped in: original to `.bak`, new file into place, `.bak` deleted, with
   a restore if the swap fails.
 
 ## What it refuses
@@ -44,7 +47,7 @@ beat-grid markers, MusicBrainz ids), so a "levelled" m4a would quietly lose DJ m
 
 ffmpeg and ffprobe, which FableGear already requires. `quench/codecs.py` reads the source
 bit depth with soundfile when it is available and assumes 16-bit otherwise. No loudness
-or DSP library, no tag library.
+or DSP library. Tags are carried across a rewrite by Anvil (`anvil/carry.py`), not by ffmpeg.
 
 ## Errors
 
