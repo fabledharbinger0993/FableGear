@@ -23,12 +23,21 @@ audio from the re-encoded file and every other byte from the original:
          metadata block of the original: comments, pictures, application blocks, cue sheet.
 
 A seek table cannot be carried: it indexes the old frames. Seeking still works without one.
+
+One kind of tag must NOT be carried when the caller has changed the level of the audio:
+a stored loudness measurement (ReplayGain, MP3Gain's undo record, ID3's relative-volume
+frames, Opus-style R128 gains). It describes the old samples, and a player that honours it
+would turn the levelled file up or down a second time. `carry_metadata(...,
+drop_loudness=True)` leaves those out; with nothing of the kind in the file the result is
+still byte for byte the original's metadata.
 """
 
 from __future__ import annotations
 
-from anvil import containers, flac
-from anvil.errors import UnsupportedFormat
+import struct
+
+from anvil import containers, flac, id3
+from anvil.errors import AnvilError, UnsupportedFormat
 
 # Chunks that describe or hold the samples, and so must come from the re-encoded file.
 _AUDIO_CHUNKS = {
@@ -47,9 +56,22 @@ _APE_FOOTER_SIZE = 32
 _APE_HAS_HEADER = 1 << 31
 
 
-def carry_metadata(original: bytes, rewritten: bytes) -> bytes:
+# Stored loudness measurements, by the name they go under in ID3 TXXX frames, APE items and
+# Vorbis comments (all compared upper-case), and the ID3 frames that do the same job.
+_LOUDNESS_PREFIXES = ("REPLAYGAIN_", "MP3GAIN_", "R128_")
+_LOUDNESS_FRAMES = frozenset({"RVA2", "RVAD", "RGAD"})
+
+
+def _is_loudness_name(name: str) -> bool:
+    return name.upper().startswith(_LOUDNESS_PREFIXES)
+
+
+def carry_metadata(original: bytes, rewritten: bytes, *, drop_loudness: bool = False) -> bytes:
     """
     Return `rewritten`'s audio wrapped in `original`'s metadata.
+
+    drop_loudness: leave out stored loudness measurements (see the module docstring). Set it
+    whenever `rewritten`'s level differs from `original`'s.
 
     Both must be the same container. Raises UnsupportedFormat for a container this module
     has no recipe for (Ogg, MP4) or a mismatched pair, and CorruptHeader if either file's
@@ -59,15 +81,95 @@ def carry_metadata(original: bytes, rewritten: bytes) -> bytes:
     if containers.sniff(rewritten) != kind:
         raise UnsupportedFormat("re-encoded file is not the same container as the original")
     if kind == containers.MP3:
-        return _carry_mp3(original, rewritten)
-    if kind in _AUDIO_CHUNKS:
-        return _carry_chunked(original, rewritten, kind)
-    if kind == containers.FLAC:
-        return _carry_flac(original, rewritten)
-    raise UnsupportedFormat(f"no metadata carry-over for {kind} files")
+        carried = _carry_mp3(original, rewritten, drop_loudness)
+    elif kind in _AUDIO_CHUNKS:
+        carried = _carry_chunked(original, rewritten, kind)
+    elif kind == containers.FLAC:
+        carried = _carry_flac(original, rewritten)
+        return _flac_without_loudness(carried) if drop_loudness else carried
+    else:
+        raise UnsupportedFormat(f"no metadata carry-over for {kind} files")
+    return _id3_without_loudness(carried, kind) if drop_loudness else carried
 
 
-def _mp3_trailer_start(data: bytes, floor: int = 0) -> int:
+def _id3_without_loudness(data: bytes, kind: str) -> bytes:
+    """`data` with loudness frames removed from its ID3v2 tag; `data` itself if it has none."""
+    blob = containers.extract_id3(data, kind)
+    if not blob:
+        return data
+    try:
+        tag = id3.parse_tag(blob)
+    except (AnvilError, ValueError):
+        return data     # a tag Anvil cannot read (ID3v2.2) is carried as it stands
+    kept = []
+    for frame in tag.frames:
+        if frame.id in _LOUDNESS_FRAMES:
+            continue
+        if frame.id == "TXXX":
+            try:
+                description, _value = id3.decode_txxx(frame.data)
+            except (AnvilError, ValueError, UnicodeError):
+                description = ""
+            if _is_loudness_name(description):
+                continue
+        kept.append(frame)
+    if len(kept) == len(tag.frames):
+        return data
+    tag.frames = kept
+    return containers.install_id3(data, kind, id3.serialize_tag(tag))
+
+
+def _flac_without_loudness(data: bytes) -> bytes:
+    comments = flac.read_comments(data)
+    kept = [(name, value) for name, value in comments if not _is_loudness_name(name)]
+    return data if len(kept) == len(comments) else flac.write_comments(data, kept)
+
+
+def _ape_without_loudness(tag: bytes) -> bytes:
+    """
+    An APEv2 tag (as found at the end of an MP3) without its loudness items. Returns the
+    tag unchanged if it has none or cannot be walked, and b"" if nothing else was in it.
+    """
+    footer = tag[-_APE_FOOTER_SIZE:]
+    has_header = bool(int.from_bytes(footer[20:24], "little") & _APE_HAS_HEADER)
+    count = int.from_bytes(footer[16:20], "little")
+    body = tag[_APE_FOOTER_SIZE if has_header else 0:-_APE_FOOTER_SIZE]
+
+    kept: list[bytes] = []
+    pos = 0
+    for _ in range(count):
+        key_end = body.find(b"\x00", pos + 8)
+        if pos + 8 > len(body) or key_end < 0:
+            return tag
+        end = key_end + 1 + int.from_bytes(body[pos:pos + 4], "little")
+        if end > len(body):
+            return tag
+        if not _is_loudness_name(body[pos + 8:key_end].decode("ascii", "replace")):
+            kept.append(body[pos:end])
+        pos = end
+    if pos != len(body) or len(kept) == count:
+        return tag
+    if not kept:
+        return b""
+
+    items = b"".join(kept)
+
+    def block(original: bytes) -> bytes:
+        return original[:12] + struct.pack("<II", len(items) + _APE_FOOTER_SIZE, len(kept)) + original[20:]
+
+    return (block(tag[:_APE_FOOTER_SIZE]) if has_header else b"") + items + block(footer)
+
+
+def _mp3_trailer_without_loudness(trailer: bytes) -> bytes:
+    """The trailing tag stack with loudness items taken out of its APEv2 tag, if it has one."""
+    rest = _mp3_trailer_start(trailer, ape=False)      # where Lyrics3 / ID3v1 begin
+    ape_start = _mp3_trailer_start(trailer)
+    if ape_start == rest:
+        return trailer
+    return trailer[:ape_start] + _ape_without_loudness(trailer[ape_start:rest]) + trailer[rest:]
+
+
+def _mp3_trailer_start(data: bytes, floor: int = 0, *, ape: bool = True) -> int:
     """
     Where an MP3's trailing tags begin (len(data) when it has none).
 
@@ -75,7 +177,8 @@ def _mp3_trailer_start(data: bytes, floor: int = 0) -> int:
     the back: ID3v1 (128 bytes, "TAG"), then Lyrics3 (v2 ends "LYRICS200" after a six-digit
     size, v1 ends "LYRICSEND"), then APEv2 (a 32-byte "APETAGEX" footer that gives the
     tag's size, plus a 32-byte header when the footer says there is one). Nothing at or
-    before `floor` (the end of the ID3v2 tag) is ever treated as a trailer.
+    before `floor` (the end of the ID3v2 tag) is ever treated as a trailer. With ape=False
+    the APE tag is not peeled, which gives where the tags after it begin.
     """
     end = len(data)
     if end - floor > _ID3V1_SIZE and data[end - _ID3V1_SIZE:end - _ID3V1_SIZE + 3] == b"TAG":
@@ -90,7 +193,7 @@ def _mp3_trailer_start(data: bytes, floor: int = 0) -> int:
         if begin >= 0:
             end = begin
 
-    if end - floor >= _APE_FOOTER_SIZE and data[end - _APE_FOOTER_SIZE:end - _APE_FOOTER_SIZE + 8] == b"APETAGEX":
+    if ape and end - floor >= _APE_FOOTER_SIZE and data[end - _APE_FOOTER_SIZE:end - _APE_FOOTER_SIZE + 8] == b"APETAGEX":
         footer = data[end - _APE_FOOTER_SIZE:end]
         size = int.from_bytes(footer[12:16], "little")       # items + footer
         flags = int.from_bytes(footer[20:24], "little")
@@ -101,11 +204,14 @@ def _mp3_trailer_start(data: bytes, floor: int = 0) -> int:
     return end
 
 
-def _carry_mp3(original: bytes, rewritten: bytes) -> bytes:
+def _carry_mp3(original: bytes, rewritten: bytes, drop_loudness: bool = False) -> bytes:
     tag = containers.extract_id3(original, containers.MP3) or b""
     new_tag = containers.extract_id3(rewritten, containers.MP3) or b""
     audio = rewritten[len(new_tag):_mp3_trailer_start(rewritten, len(new_tag))]
-    return tag + audio + original[_mp3_trailer_start(original, len(tag)):]
+    trailer = original[_mp3_trailer_start(original, len(tag)):]
+    if drop_loudness:
+        trailer = _mp3_trailer_without_loudness(trailer)
+    return tag + audio + trailer
 
 
 def _carry_chunked(original: bytes, rewritten: bytes, kind: str) -> bytes:

@@ -34,7 +34,9 @@ Quench sets the level.
   the ID3 chunk of a WAV and Serato's cue and beat-grid frames on MP3 and AIFF. So the
   original's tags, cover art and other non-audio chunks are carried onto the new audio byte
   for byte by `anvil/carry.py`, and a rewrite whose tags cannot be carried fails and leaves
-  the original. The output is verified with ffprobe, then swapped in: original to `.bak`, new file into place, `.bak` deleted, with
+  the original. The one exception is a stored loudness value (ReplayGain, MP3Gain, `R128_*`,
+  `RVA2`): it describes the old audio, so it is dropped. The output is verified with ffprobe,
+  then swapped in: original to `.bak`, new file into place, `.bak` deleted, with
   a restore if the swap fails.
 
 ## What it refuses

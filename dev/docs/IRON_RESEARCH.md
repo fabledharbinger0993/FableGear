@@ -3363,12 +3363,14 @@ Demonstrated by tests in `test_quench_keeps_tags.py` and `test_quench_api.py`:
   `unsupported_format` (this supersedes the three-value list in §29). `no_headroom` is now only
   reported when the true-peak cap is what removed the boost.
 
-Still open, and not new in this change:
+Still open (the first is now closed), none new in this change:
 
-- **Loudness tags go stale.** ReplayGain fields (ID3 `TXXX`, APE, Vorbis comments), `MP3GAIN_*` items
-  and a `bext` loudness value describe the audio before levelling and are carried unchanged. main had
-  the same behaviour through ffmpeg's tag copy. Anvil has no ReplayGain fields yet; the fix is to
-  drop or recompute them after a rewrite.
+- **Loudness tags went stale; now dropped.** ReplayGain fields, `MP3GAIN_*` items, `R128_*` gains and
+  ID3's `RVA2`/`RVAD` frames describe the audio before levelling, and main carried them through ffmpeg's
+  tag copy. Quench now calls `carry_metadata(..., drop_loudness=True)`: those are removed from the ID3
+  tag (MP3, WAV, AIFF), from an MP3's APEv2 tag and from FLAC comments, and nothing else is. A file with
+  none of them is still carried byte for byte. Not covered: a `bext` chunk's loudness fields, and an
+  ID3v2.2 tag (Anvil cannot parse it, so it is carried as it stands).
 - RF64 WAV and a FLAC with an ID3v2 tag in front are refused (the file is left unchanged and the
   result carries an error), where main re-encoded them and lost tags.
 - The carry-over holds both files in memory. A file too large for that fails cleanly

@@ -284,3 +284,88 @@ def test_a_file_changed_while_it_is_levelled_is_left_as_it_now_is(tmp_path, monk
 
     assert str(mid3.ID3(path)["TIT2"]) == "Renamed while levelling"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["t.mp3"]
+
+
+# ── Stored loudness measurements are the one thing left behind ───────────────
+# A ReplayGain value describes the audio before the gain. Carried over, a player that
+# honours it would turn the levelled file up or down a second time.
+
+def _without(lines: str, *needles: str) -> list[str]:
+    return [ln for ln in lines.splitlines() if not any(n in ln.upper() for n in needles)]
+
+
+def _add_id3_loudness(path: Path) -> None:
+    audio = None if path.suffix == ".mp3" else mutagen.File(path)
+    tags = mid3.ID3(path) if audio is None else audio.tags
+    tags.add(mid3.TXXX(encoding=3, desc="REPLAYGAIN_TRACK_GAIN", text="-7.20 dB"))
+    tags.add(mid3.TXXX(encoding=3, desc="replaygain_track_peak", text="0.988553"))
+    tags.add(mid3.TXXX(encoding=3, desc="MP3GAIN_UNDO", text="+004,+004,N"))
+    tags.add(mid3.RVA2(desc="track", channel=1, gain=-7.2, peak=0.98))
+    if audio is None:
+        tags.save(path, v2_version=4)
+    else:
+        audio.save(v2_version=4)
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "wav", "aiff"])
+def test_levelling_drops_stale_loudness_frames_and_nothing_else(tmp_path, fmt):
+    path = MAKERS[fmt](tmp_path)
+    plain = mutagen.File(path).tags.pprint()
+    _add_id3_loudness(path)
+    assert "REPLAYGAIN" in mutagen.File(path).tags.pprint().upper()
+
+    quench.apply_gain(path, GAIN_DB)
+
+    after = mutagen.File(path).tags.pprint()
+    assert not any(word in after.upper() for word in ("REPLAYGAIN", "MP3GAIN", "RVA2"))
+    assert sorted(after.splitlines()) == sorted(plain.splitlines())
+
+
+def test_levelling_a_flac_drops_stale_loudness_comments_and_nothing_else(tmp_path):
+    path = _make_flac(tmp_path)
+    plain = mutagen.File(path).tags.pprint()
+    audio = mutagen.flac.FLAC(path)
+    audio["REPLAYGAIN_TRACK_GAIN"] = "-7.20 dB"
+    audio["replaygain_album_peak"] = "0.98"
+    audio["R128_TRACK_GAIN"] = "-512"
+    audio.save()
+    pictures = len(mutagen.flac.FLAC(path).pictures)
+
+    quench.apply_gain(path, GAIN_DB)
+
+    after = mutagen.flac.FLAC(path)
+    assert sorted(after.tags.pprint().splitlines()) == sorted(plain.splitlines())
+    assert len(after.pictures) == pictures
+
+
+def test_an_ape_tag_keeps_everything_but_its_loudness_items(tmp_path):
+    from anvil.carry import _ape_without_loudness
+    for header in (True, False):
+        mixed = _ape_tag({"Mood": "dark", "REPLAYGAIN_TRACK_GAIN": "-7.2 dB",
+                          "mp3gain_minmax": "089,178", "Source": "vinyl rip"}, header=header)
+        assert _ape_without_loudness(mixed) == _ape_tag({"Mood": "dark", "Source": "vinyl rip"}, header=header)
+        only = _ape_tag({"REPLAYGAIN_TRACK_GAIN": "-7.2 dB", "MP3GAIN_UNDO": "+004,+004,N"}, header=header)
+        assert _ape_without_loudness(only) == b""
+        clean = _ape_tag({"Mood": "dark"}, header=header)
+        assert _ape_without_loudness(clean) is clean
+
+
+def test_levelling_an_mp3_drops_loudness_from_its_ape_tag(tmp_path):
+    path = _make_mp3(tmp_path)
+    data = path.read_bytes()
+    body, v1 = data[:-128], data[-128:]
+    path.write_bytes(body + _ape_tag({"Mood": "dark", "REPLAYGAIN_TRACK_GAIN": "-7.2 dB"}, header=True) + v1)
+
+    quench.apply_gain(path, GAIN_DB)
+
+    after = path.read_bytes()
+    assert after.endswith(_ape_tag({"Mood": "dark"}, header=True) + v1)
+    assert b"REPLAYGAIN" not in after
+
+
+def test_carry_keeps_loudness_tags_unless_told_the_level_changed(tmp_path):
+    path = _make_mp3(tmp_path)
+    _add_id3_loudness(path)
+    data = path.read_bytes()
+    assert b"REPLAYGAIN_TRACK_GAIN" in carry_metadata(data, data)
+    assert b"REPLAYGAIN_TRACK_GAIN" not in carry_metadata(data, data, drop_loudness=True)

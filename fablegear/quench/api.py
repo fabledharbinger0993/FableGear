@@ -163,10 +163,12 @@ def _carry_metadata_onto(original: Path, rewritten: Path) -> None:
     ffmpeg rebuilds tags from the fields it has names for, so its output loses the rest:
     the whole ID3 chunk on WAV, Serato cue and beat-grid frames on MP3 and AIFF. See
     anvil/carry.py. If the carry-over cannot be done the rewrite fails and the original
-    stays; a levelled file with fewer tags is never an acceptable result.
+    stays; a levelled file with fewer tags is never an acceptable result. The one thing
+    left behind on purpose is a stored loudness measurement (ReplayGain and its relatives):
+    it describes the audio before this gain, and a player would apply it a second time.
     """
     try:
-        carried = carry_metadata(original.read_bytes(), rewritten.read_bytes())
+        carried = carry_metadata(original.read_bytes(), rewritten.read_bytes(), drop_loudness=True)
         with open(rewritten, "wb") as handle:
             handle.write(carried)
             handle.flush()
