@@ -15,17 +15,22 @@ REPO = Path(SPECPATH).resolve().parents[1]
 APP = REPO / "fablegear"
 VERSION = os.environ.get("FABLEGEAR_BUILD_VERSION", "0.0.0")
 VERSION_FILE = os.environ["FABLEGEAR_VERSION_FILE"]
+# Output of dev/packaging/build_tools.sh: bin/{ffmpeg,ffprobe,fpcalc} and licenses/.
+TOOLS = Path(os.environ["FABLEGEAR_TOOLS_DIR"])
 
 a = Analysis(
     [str(APP / "main.py")],
     # chop_shop modules are imported by bare name (helpers.py puts the folder on sys.path).
     pathex=[str(APP), str(APP / "chop_shop")],
-    binaries=[],
+    # main.py puts <bundle>/bin first on PATH, so the app runs these and nothing from Homebrew.
+    binaries=[(str(TOOLS / "bin" / tool), "bin") for tool in ("ffmpeg", "ffprobe", "fpcalc")],
     datas=[
         (str(APP / "templates"), "templates"),
         (str(APP / "static"), "static"),
         # update_checker.py reads VERSION from beside the code.
         (VERSION_FILE, "."),
+        # LGPL requires the licence texts and the source details to travel with the tools.
+        (str(TOOLS / "licenses"), "licenses/third-party"),
     ] + collect_data_files("pyrekordbox"),
     hiddenimports=[
         # Probed with importlib.util.find_spec() before the real import, which static

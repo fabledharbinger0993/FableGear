@@ -52,7 +52,12 @@ os.environ.setdefault('FABLEGEAR_ROOT', str(_ROOT))
 # shutil.which("ffmpeg") / ("fpcalc") then return None even though the
 # binaries are genuinely installed, and the onboarding wizard reports them
 # as missing every time the app is opened from the Dock instead of a shell.
-if sys.platform == 'darwin':
+#
+# A self-contained FableGear.app carries its own ffmpeg, ffprobe and fpcalc in <bundle>/bin and
+# uses only those: it puts that folder first and never adds Homebrew's.
+if getattr(sys, 'frozen', False):
+    os.environ['PATH'] = os.pathsep.join([str(_ROOT / 'bin'), os.environ.get('PATH', '')])
+elif sys.platform == 'darwin':
     _brew_bins = ('/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/local/sbin')
     _path_parts = os.environ.get('PATH', '').split(os.pathsep)
     for _bin in _brew_bins:
