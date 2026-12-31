@@ -24,7 +24,12 @@ echo "${TAG}+g${COMMIT}" > "$WORK/VERSION"
 echo "Building FableGear.app  version $TAG  (commit $COMMIT)"
 FABLEGEAR_BUILD_VERSION="${TAG#v}" FABLEGEAR_VERSION_FILE="$WORK/VERSION" \
   "$PYTHON" -m PyInstaller --noconfirm --clean \
-    --distpath "$REPO/dist" --workpath "$WORK/build" \
+    --distpath "$WORK/dist" --workpath "$WORK/build" \
     "$REPO/dev/packaging/FableGear.spec"
+
+# Replace dist/FableGear.app only once the build has succeeded.
+mkdir -p "$REPO/dist"
+rm -rf "$REPO/dist/FableGear.app"
+mv "$WORK/dist/FableGear.app" "$REPO/dist/FableGear.app"
 
 echo "Done: $REPO/dist/FableGear.app ($(du -sm "$REPO/dist/FableGear.app" | cut -f1) MB)"

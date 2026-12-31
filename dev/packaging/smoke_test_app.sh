@@ -37,12 +37,23 @@ for _ in $(seq 1 90); do
 done
 [ -n "$up" ] || fail "the server did not answer within 90 seconds"
 
-status() { curl -s -o /dev/null --max-time 10 -w '%{http_code}' "$URL$1"; }
+# The answer must come from this app, not from some other server that took the port meanwhile.
+listener="$(lsof -nP -iTCP:5001 -sTCP:LISTEN -t 2>/dev/null | head -n 1)"
+[ "$listener" = "$PID" ] || fail "port 5001 is held by PID ${listener:-none}, not the app under test ($PID)"
+
+# -L: an unconfigured Mac is redirected to onboarding, and that page must load too.
+status() { curl -s -L -o /dev/null --max-time 10 -w '%{http_code}' "$URL$1"; }
 code="$(status /)"
-case "$code" in 200|302) ;; *) fail "GET / returned HTTP $code" ;; esac
+[ "$code" = "200" ] || fail "GET / (following redirects) returned HTTP $code"
 code="$(status /static/fablegear.css)"
 [ "$code" = "200" ] || fail "GET /static/fablegear.css returned HTTP $code (static files not bundled?)"
 echo "ok: server answers and serves static files"
+
+# main.py falls back to the browser when the native window cannot open (for example when
+# pywebview's macOS backend was left out of the bundle) and says so on stderr.
+sleep 5
+if grep -q "native window failed to open" "$LOG"; then fail "the native window did not open"; fi
+echo "ok: native window opened"
 
 # Tool runs re-enter the app binary with a cli.py argument; main.py routes them to cli.main().
 if ! out="$(HOME="$FAKE_HOME" "$BIN" cli.py --help 2>&1)"; then
