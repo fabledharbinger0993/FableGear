@@ -1,0 +1,327 @@
+/* ════════════════════════════════════════════════════════════════════════
+   FableGear — controls.css
+   The app's own buttons and its right-click menu. Loaded after
+   neon_skin.css. See dev/docs/DESIGN.md, "Components".
+
+   THE CUT SWITCH (buttons)
+   Not a pill and not a rounded rectangle: a plate with two opposite corners
+   cut off, the shape of the light frames in the reference rooms. Its state
+   is carried by a lamp — a bright segment set into the bottom edge — and
+   not by a change of fill:
+     rest      short, dim lamp; quiet edge
+     hover     the edge lights, the lamp brightens and runs out along the edge
+     pressed   the plate drops 1px and the lamp fills the whole edge
+     on        (toggles) the lamp stays full
+     focus     the edge turns white, so keyboard focus is never ambiguous
+     off       (disabled) no lamp at all
+   A main action is a solid plate of the room's light standing on a ledge,
+   which it sinks into when pressed.
+
+   How it is drawn: the button's own background and border are blanked and
+   two pseudo-elements draw the edge (::before) and the plate (::after),
+   each clipped to the cut shape. clip-path would also clip a box-shadow,
+   so glow and ledge are drop-shadow filters on the button, which follow
+   the cut outline.
+
+   Every colour reads --room-accent / --room-accent-rgb, so the Record Room
+   lights Signal Cyan and the Chop Shop lights magenta with no second rule.
+
+   Opting out: the two :not() classes below are real hooks. Give a button
+   class="fg-flat" to leave it as plain markup. (They also lift these rules
+   above the older per-component button rules in fablegear.css without
+   !important.)
+   ──────────────────────────────────────────────────────────────────────── */
+
+:is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+    .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw) {
+  --cs-cut: 7px;
+  --cs-edge: rgba(var(--room-accent-rgb), .42);
+  --cs-fill: #0a1120;
+  --cs-tint: transparent;
+  --cs-ink: var(--text-muted);
+  --cs-lamp: rgba(var(--room-accent-rgb), .6);
+  --cs-lamp-w: 10px;
+  --cs-shape: polygon(var(--cs-cut) 0, 100% 0, 100% calc(100% - var(--cs-cut)),
+                      calc(100% - var(--cs-cut)) 100%, 0 100%, 0 var(--cs-cut));
+  position: relative;
+  isolation: isolate;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+  opacity: 1;
+  color: var(--cs-ink);
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  transition: color .1s, filter .12s, transform .06s;
+}
+:is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+    .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw)::before,
+:is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+    .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw)::after {
+  content: '';
+  position: absolute;
+  clip-path: var(--cs-shape);
+  pointer-events: none;
+}
+:is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+    .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw)::before {
+  inset: -1px;
+  z-index: -2;
+  background: var(--cs-edge);
+  transition: background-color .1s;
+}
+:is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+    .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw)::after {
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(var(--cs-lamp), var(--cs-lamp)) center bottom / var(--cs-lamp-w) 2px no-repeat,
+    linear-gradient(var(--cs-tint), var(--cs-tint)),
+    var(--cs-fill);
+  transition: background-size .14s;
+}
+
+/* Hover: the edge lights and the lamp runs out. */
+:is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+    .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw):hover:not(:disabled) {
+  --cs-edge: rgba(var(--room-accent-rgb), .9);
+  --cs-ink: var(--text);
+  --cs-lamp: var(--room-accent);
+  --cs-lamp-w: 55%;
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+  opacity: 1;
+  color: var(--cs-ink);
+  filter: drop-shadow(0 0 7px rgba(var(--room-accent-rgb), .4));
+}
+
+/* Pressed, and toggles that are on: the lamp fills the edge. */
+:is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+    .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw):active:not(:disabled) {
+  --cs-tint: rgba(var(--room-accent-rgb), .14);
+  --cs-lamp-w: calc(100% - var(--cs-cut));
+  transform: translateY(1px);
+  box-shadow: none;
+}
+:is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+    .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw):is(.active, .is-active, [aria-pressed="true"]) {
+  --cs-ink: var(--room-accent);
+  --cs-lamp: var(--room-accent);
+  --cs-lamp-w: calc(100% - var(--cs-cut));
+}
+
+/* Keyboard focus: a white edge. Replaces the rectangular ring, which would
+   not follow the cut corners. */
+:is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+    .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw):focus-visible {
+  --cs-edge: #fff;
+  --cs-ink: var(--text);
+  --cs-lamp: #fff;
+  --cs-lamp-w: calc(100% - var(--cs-cut));
+  outline: none;
+  box-shadow: none;
+  filter: drop-shadow(0 0 8px rgba(var(--room-accent-rgb), .7));
+}
+
+/* Off. */
+:is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+    .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw):disabled {
+  --cs-lamp-w: 0px;
+  --cs-edge: rgba(var(--room-accent-rgb), .22);
+  opacity: .42;
+  cursor: not-allowed;
+  filter: none;
+}
+
+/* ── Main action: a solid plate on a ledge ────────────────────────────── */
+:is(.btn-primary, .btn-neon, .le-export-btn, .le-create-submit, .settings-save, .le-add-btn):not(.fg-flat):not(.fg-raw) {
+  --cs-fill: var(--room-accent);
+  --cs-edge: var(--room-accent);
+  --cs-ink: var(--bg);
+  --cs-lamp: rgba(255, 255, 255, .85);
+  filter: drop-shadow(0 3px 0 rgba(var(--room-accent-rgb), .38));
+}
+:is(.btn-primary, .btn-neon, .le-export-btn, .le-create-submit, .settings-save, .le-add-btn):not(.fg-flat):not(.fg-raw):hover:not(:disabled) {
+  --cs-edge: #fff;
+  --cs-ink: var(--bg);
+  --cs-lamp: #fff;
+  filter: drop-shadow(0 3px 0 rgba(var(--room-accent-rgb), .55))
+          drop-shadow(0 0 9px rgba(var(--room-accent-rgb), .5));
+}
+:is(.btn-primary, .btn-neon, .le-export-btn, .le-create-submit, .settings-save, .le-add-btn):not(.fg-flat):not(.fg-raw):active:not(:disabled) {
+  --cs-tint: rgba(3, 4, 11, .14);
+  transform: translateY(2px);
+  filter: drop-shadow(0 1px 0 rgba(var(--room-accent-rgb), .38));
+}
+:is(.btn-primary, .btn-neon, .le-export-btn, .le-create-submit, .settings-save, .le-add-btn):not(.fg-flat):not(.fg-raw):focus-visible {
+  --cs-ink: var(--bg);
+  filter: drop-shadow(0 3px 0 rgba(var(--room-accent-rgb), .55))
+          drop-shadow(0 0 9px rgba(var(--room-accent-rgb), .7));
+}
+:is(.btn-primary, .btn-neon, .le-export-btn, .le-create-submit, .settings-save, .le-add-btn):not(.fg-flat):not(.fg-raw):disabled {
+  --cs-fill: rgba(var(--room-accent-rgb), .3);
+  --cs-ink: var(--text);
+  filter: none;
+}
+
+/* ── Destructive and caution: status colours, used only for real state ── */
+:is(.btn-danger-action, .btn-danger-outline, #le-delete-btn, #le-remove-btn):not(.fg-flat):not(.fg-raw) {
+  --cs-edge: rgba(239, 68, 68, .5);
+  --cs-lamp: rgba(239, 68, 68, .7);
+  --cs-ink: #ff8a8a;
+}
+:is(.btn-danger-action, .btn-danger-outline, #le-delete-btn, #le-remove-btn):not(.fg-flat):not(.fg-raw):hover:not(:disabled) {
+  --cs-edge: var(--danger);
+  --cs-lamp: var(--danger);
+  --cs-ink: #ffb3b3;
+  filter: drop-shadow(0 0 7px rgba(239, 68, 68, .4));
+}
+:is(.btn-danger-action, .btn-danger-outline, #le-delete-btn, #le-remove-btn):not(.fg-flat):not(.fg-raw):active:not(:disabled) {
+  --cs-tint: rgba(239, 68, 68, .16);
+}
+.btn-warn-action:not(.fg-flat):not(.fg-raw) {
+  --cs-edge: rgba(240, 180, 75, .5);
+  --cs-lamp: rgba(240, 180, 75, .7);
+  --cs-ink: var(--warn);
+}
+.btn-warn-action:not(.fg-flat):not(.fg-raw):hover:not(:disabled) {
+  --cs-edge: var(--warn);
+  --cs-lamp: var(--warn);
+  --cs-ink: var(--warn);
+  filter: drop-shadow(0 0 7px rgba(240, 180, 75, .4));
+}
+
+/* The Record Room header carries five in a row beside the search field. */
+.le-header-btn:not(.fg-flat):not(.fg-raw) { padding: 0 11px; font-size: .7rem; }
+
+/* Small plates take a smaller cut, or the corner eats the label. */
+:is(.btn-sm, .btn-xs, .le-load-btn, .le-export-sel-btn, .fgwin-pill):not(.fg-flat):not(.fg-raw) { --cs-cut: 5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+      .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw),
+  :is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+      .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw)::after {
+    transition: none;
+  }
+  :is(.btn, .le-header-btn, .le-load-btn, .le-create-submit, .le-create-cancel,
+      .le-export-sel-btn, .settings-save, .settings-cancel, .fgwin-pill):not(.fg-flat):not(.fg-raw):active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   THE RIGHT-CLICK MENU  (static/shared/context_menu.js)
+   Same cut plate as the buttons. A header strip says what the menu was
+   opened on; the element itself stays lit underneath (.fg-ctx-target).
+   The row under the pointer is marked the way the app marks anything
+   active: a bar of room light on its left edge.
+   ──────────────────────────────────────────────────────────────────────── */
+.fg-ctx-menu {
+  --cs-cut: 11px;
+  --cs-shape: polygon(var(--cs-cut) 0, 100% 0, 100% calc(100% - var(--cs-cut)),
+                      calc(100% - var(--cs-cut)) 100%, 0 100%, 0 var(--cs-cut));
+  position: fixed;
+  z-index: 10000;
+  isolation: isolate;
+  min-width: 236px;
+  max-width: 340px;
+  font-size: .8rem;
+  filter: drop-shadow(0 14px 26px rgba(0, 0, 0, .75))
+          drop-shadow(0 0 9px rgba(var(--room-accent-rgb), .22));
+}
+.fg-ctx-menu::before,
+.fg-ctx-menu::after {
+  content: '';
+  position: absolute;
+  clip-path: var(--cs-shape);
+  pointer-events: none;
+}
+.fg-ctx-menu::before { inset: 0; z-index: -2; background: rgba(var(--room-accent-rgb), .6); }
+.fg-ctx-menu::after { inset: 1px; z-index: -1; background: #0a1120; }
+
+.fg-ctx-head {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 10px 14px 8px 17px;
+  border-bottom: 1px solid rgba(var(--room-accent-rgb), .3);
+}
+.fg-ctx-kind {
+  flex: none;
+  font-family: var(--mono);
+  font-size: .62rem;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--room-accent);
+}
+.fg-ctx-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .76rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.fg-ctx-body {
+  max-height: min(68vh, 540px);
+  overflow-y: auto;
+  padding: 5px 1px 10px;
+}
+.fg-ctx-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 18px;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 14px 6px 14px;
+  background: none;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fg-ctx-hint {
+  font-family: var(--mono);
+  font-size: .68rem;
+  color: var(--text-muted);
+}
+.fg-ctx-note {
+  grid-column: 1 / -1;
+  margin-top: 1px;
+  font-size: .68rem;
+  color: var(--text-muted);
+}
+.fg-ctx-item:hover:not([aria-disabled]),
+.fg-ctx-item:focus:not([aria-disabled]) {
+  background: rgba(var(--room-accent-rgb), .13);
+  border-left-color: var(--room-accent);
+}
+.fg-ctx-item:focus,
+.fg-ctx-item:focus-visible { outline: none; box-shadow: none; }
+.fg-ctx-item[aria-disabled] { cursor: default; }
+.fg-ctx-item[aria-disabled] .fg-ctx-label,
+.fg-ctx-item[aria-disabled] .fg-ctx-hint { color: var(--text-dim); }
+.fg-ctx-item[aria-disabled]:focus { border-left-color: var(--text-dim); }
+.fg-ctx-danger:not([aria-disabled]) .fg-ctx-label { color: #ff8a8a; }
+.fg-ctx-danger:hover:not([aria-disabled]),
+.fg-ctx-danger:focus:not([aria-disabled]) {
+  background: rgba(239, 68, 68, .14);
+  border-left-color: var(--danger);
+}
+.fg-ctx-sep { height: 1px; margin: 5px 14px 5px 16px; background: rgba(var(--room-accent-rgb), .16); }
+
+/* What the open menu belongs to. */
+.fg-ctx-target {
+  outline: 1px solid rgba(var(--room-accent-rgb), .95);
+  outline-offset: -1px;
+  box-shadow: inset 3px 0 0 var(--room-accent), 0 0 14px -2px rgba(var(--room-accent-rgb), .5);
+}

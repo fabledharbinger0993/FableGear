@@ -158,18 +158,33 @@ Corners are currently inconsistent — audit found `border-radius` set to ~20 di
 - **full (999px / 50%):** true circles (avatars, status dots) and pill-shaped badges only.
 
 ### Named Rules
-**The Three-Radius Rule.** Every corner in the app is `sm`, `md`, or `full` — no other radius value is introduced. An element that "needs" 6px or 10px belongs to `sm` or `md`; round to the nearest step rather than adding a fourth tier.
+**The Three-Radius Rule.** Every corner in the app is `sm`, `md`, or `full` — no other radius value is introduced (buttons and the right-click menu use the cut shape instead, see Components). An element that "needs" 6px or 10px belongs to `sm` or `md`; round to the nearest step rather than adding a fourth tier.
 
 ## Components
 
 Buttons, cards, and inputs should feel **tactile and mechanical** — like flipping a switch on real rack gear, not tapping a soft web-app control. Feedback is immediate and slightly blunt: opacity/color shift on hover, a real 1px `translateY` press on active, never an eased bounce.
 
-### Buttons
-- **Shape:** `sm` radius (5px) — buttons are controls, not cards.
-- **Primary:** Signal Cyan background (or Chop Magenta in Chop Shop), `--bg` text, 700 weight, `8px 16px` padding, `.83rem`.
-- **Ghost / ​Secondary:** transparent or `--surface-hi` background with a `--border-hi` outline; text is `--text-muted`, brightens to `--text` on hover.
-- **Hover / Active:** hover drops opacity to `.88`; active adds a real `translateY(1px)` press plus reduced shadow — this is the tactile cue, keep it on every button variant.
-- **Sizes:** `.btn` (default, `.83rem`), `.btn-sm` (`.78rem`), `.btn-xs` (`.7rem`/`3px 9px`/5px radius) — **fix the current duplicate `.btn-xs` definition** (lines ~1353 and ~5904 disagree on font-size, .72rem vs .7rem, and only the second sets radius/line-height); consolidate to one definition before adding any more button work.
+### Buttons — the cut switch
+Implemented in `fablegear/static/shared/controls.css`. Chosen 2027-01-01 so the app's controls stop reading as stock rounded web buttons; the shape comes from the cut-corner light frames in the reference rooms.
+
+- **Shape:** a plate with two opposite corners cut off (top-left and bottom-right), 7px cut, 5px on small buttons. Not a pill, not a rounded rectangle. This is the one exception to the Three-Radius Rule, and it applies to buttons and the right-click menu only.
+- **State is a lamp, not a fill.** A bright segment is set into the bottom edge. Rest: short and dim. Hover: the edge lights and the lamp runs out to about half the width. Pressed: the plate drops 1px and the lamp fills the edge. A toggle that is on keeps the lamp full. Disabled: no lamp.
+- **Main action:** a solid plate of the room accent with `--bg` text, standing on a 3px ledge it sinks into when pressed. One per view.
+- **Destructive / caution:** edge, lamp and text take `--danger` / `--warn`. Status colours only, per The Status Is Sacred Rule.
+- **Keyboard focus:** the edge turns white. The rectangular focus ring is not used on these, because it would not follow the cut corners.
+- **Labels:** uppercase, 700, `.05em` tracking.
+- **Opt out:** `class="fg-flat"` leaves a button as plain markup.
+- **Not covered yet:** the deck transport, the icon rail, segmented switches (All Music / Library / Integrated) and the Chop Shop rail tiles keep their own look.
+
+### Right-click menu
+`fablegear/static/shared/context_menu.js` draws it; each room registers its own entries (`fgRegisterContextMenu`). It is the app's own menu because the native window empties the system one (pywebview with debug off), so without it a right-click shows nothing.
+
+- **It says what it is about.** A header strip names the kind and the item ("TRACK  Anvil Static — Overmono", "4 TRACKS  Selected in this view"), and the item stays lit underneath while the menu is open.
+- **Order:** the most likely action first, destructive actions last, behind a rule, ending in "…" when they ask for confirmation.
+- **Unavailable actions stay listed**, dimmed, with the reason written under them. Never hide an action and never rely on a tooltip for the reason.
+- **Active row:** the left bar of room light, the same mark the navigation uses.
+- **Every right-click answers.** Tracks, playlists and folders, drives, queue items, text fields (Cut / Copy / Paste / Select all), highlighted text (Copy), the empty parts of the library, and a small app menu anywhere else. Shift + right-click gives the host's own menu.
+- **Record Room menus are about records**, not files: no paths, no "show in Finder".
 
 ### Cards / Containers
 - **Corner Style:** `md` (8px).
