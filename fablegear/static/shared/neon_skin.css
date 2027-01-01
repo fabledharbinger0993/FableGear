@@ -59,28 +59,7 @@ body .card:hover {
     inset 0 0 18px rgba(var(--room-accent-rgb), .07);
 }
 
-/* ── Stepped platforms: primary controls sit on a lit ledge ───────── */
-/* The base .btn-primary fill is hard-wired to cyan, so Chop Shop needs the
-   room accent on the surface and border too, or it mixes cyan with magenta. */
-body .btn-primary {
-  background: var(--room-accent);
-  border-color: rgba(var(--room-accent-rgb), .5);
-}
-.btn-primary {
-  box-shadow: 0 3px 0 rgba(var(--room-accent-rgb), .45), 0 0 16px -2px rgba(var(--room-accent-rgb), .55);
-  transition: opacity .15s, transform .1s, box-shadow .15s;
-}
-.btn-primary:hover:not(:disabled) {
-  box-shadow: 0 3px 0 rgba(var(--room-accent-rgb), .7), 0 0 22px 0 rgba(var(--room-accent-rgb), .75);
-}
-.btn-primary:active:not(:disabled) {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 rgba(var(--room-accent-rgb), .45), 0 0 10px -2px rgba(var(--room-accent-rgb), .5);
-}
-.btn-secondary:hover:not(:disabled),
-.btn-ghost:hover:not(:disabled) {
-  box-shadow: 0 2px 0 rgba(var(--room-accent-rgb), .4), 0 0 14px -4px rgba(var(--room-accent-rgb), .45);
-}
+/* Buttons: see controls.css (the cut switch). */
 
 /* ── Focus: a lit ring, not a flat outline ─────────────────────────── */
 :focus-visible {
@@ -91,6 +70,5 @@ body .btn-primary {
 
 /* ── Reduced motion: keep the static look, drop the transforms ─────── */
 @media (prefers-reduced-motion: reduce) {
-  .btn-primary:active:not(:disabled) { transform: none; }
   body .card:hover { transform: none; }
 }
